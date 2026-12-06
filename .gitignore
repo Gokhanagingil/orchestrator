@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+# Yerel sırlar ve durum: asla repoya girmez
+secrets/
+*.key
+*.pem
+.agent-state/
+.dev/
+verification/

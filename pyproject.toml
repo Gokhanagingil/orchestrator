@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "esm-orchestrator"
+version = "0.1.0"
+description = "ESM platformu: uygulamalar arası PostgreSQL FDW bağlantılarının denetim düzlemi ve ajanı"
+requires-python = ">=3.12"
+readme = "README.md"
+
+[project.scripts]
+esm-orchestrator = "esm_orchestrator.cli:main"
+esm-agent = "esm_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+esm_orchestrator = ["web/**/*", "db/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "S", "UP"]
+ignore = ["S101", "S608"]   # S608: tanımlayıcılar yalnız psycopg.sql ile; değerler her zaman parametreli (CLAUDE.md)
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S311"]

@@ -1,0 +1,12 @@
+# Mimari karar kayıtları (ADR)
+
+Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yeni ADR açılır.
+
+| No | Karar |
+| --- | --- |
+| [0001](0001-kapsam-ve-gorev.md) | Orkestratörün kapsamı ve görevi: veri paylaşımı denetim düzlemi; veri taşımaz |
+| [0002](0002-yetki-modeli-ve-ajan.md) | Yetki modeli: orkestratör veritabanı yetkisi taşımaz; imzalı niyet, ajan, yerel değişmezler |
+| [0003](0003-fdw-kimlik-dogrulama.md) | FDW kimlik doğrulama: SCRAM doğrulayıcı değişimi (öntanımlı), kurum sertifikası |
+| [0004](0004-sozlesme-ve-abonelik-modeli.md) | Sözleşme ve abonelik: sütun düzeyinde abonelik, katalogdan açık yabancı tablo, sürüm kuralları |
+| [0005](0005-uygulama-yigini.md) | Uygulama yığını: Python 3.12, FastAPI, psycopg 3, derlemesiz arayüz |
+| [0006](0006-ortamlar-ve-onay-politikasi.md) | Ortamlar ve onay politikası: ortamlar karışmaz, dört göz |

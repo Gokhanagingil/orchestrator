@@ -1,0 +1,6 @@
+# Geliştirme ve test (uygulama imajına girmez).
+# uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes --exclude-newer 2026-11-22 requirements/dev.in -o requirements/dev.txt
+-r app.in
+httpx
+pytest
+ruff
