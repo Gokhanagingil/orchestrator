@@ -212,16 +212,34 @@ def test_requirement_matrix():
     assert approvals.requirement(facts(kind="revoke")).needed == ["producer_owner"]
 
 
-def test_requester_cannot_approve_and_one_person_one_capacity():
+def test_requester_cannot_approve():
     f = facts()
     ayse = approvals.Actor("ayse", frozenset({"security_approver"}), frozenset({"evren"}))
     assert approvals.capacities(ayse, f) == []
     mehmet = approvals.Actor("mehmet", frozenset({"security_approver"}), frozenset({"evren"}))
     assert approvals.capacities(mehmet, f) == ["producer_owner", "security"]
-    req = approvals.requirement(f)
-    assert not approvals.evaluate(req, [("mehmet", "producer_owner", "approve"), ("mehmet", "security", "approve")]).satisfied
+
+
+def test_four_eyes_default_one_approver_may_hold_both_capacities():
+    req = approvals.requirement(facts())
+    assert req.distinct is False
+    both = [("mehmet", "producer_owner", "approve"), ("mehmet", "security", "approve")]
+    assert approvals.evaluate(req, both).satisfied
+    assert approvals.to_fill(req, [], ["producer_owner", "security"], "mehmet") == ["producer_owner", "security"]
+
+
+def test_distinct_approvers_policy():
+    req = approvals.requirement(facts(), {"distinct_approvers": True})
+    both = [("mehmet", "producer_owner", "approve"), ("mehmet", "security", "approve")]
+    assert not approvals.evaluate(req, both).satisfied
     ok = approvals.evaluate(req, [("mehmet", "producer_owner", "approve"), ("zeynep", "security", "approve")])
     assert ok.satisfied and ok.missing == []
+    assert approvals.to_fill(req, [], ["producer_owner", "security"], "mehmet") == ["producer_owner"]
+    assert approvals.to_fill(req, both[:1], ["producer_owner", "security"], "mehmet") == []
+    with pytest.raises(ValueError):
+        approvals.normalize_policy({"distinct_approvers": "evet"})
+    with pytest.raises(ValueError):
+        approvals.normalize_policy({"allow_self_approval": True})
 
 
 def test_reject_wins_and_owner_requester_substitution():
@@ -231,8 +249,10 @@ def test_reject_wins_and_owner_requester_substitution():
     f = facts(requester="mehmet", requester_owns_producer=True)
     zeynep = approvals.Actor("zeynep", frozenset({"security_approver"}))
     assert approvals.capacities(zeynep, f) == ["security", "producer_owner"]
-    req = approvals.requirement(f)
+    req = approvals.requirement(f, {"distinct_approvers": True})
     assert not approvals.evaluate(req, [("zeynep", "producer_owner", "approve"), ("zeynep", "security", "approve")]).satisfied
+    assert approvals.evaluate(approvals.requirement(f), [("zeynep", "producer_owner", "approve"),
+                                                         ("zeynep", "security", "approve")]).satisfied
 
 
 def test_revoke_by_consumer_owner():

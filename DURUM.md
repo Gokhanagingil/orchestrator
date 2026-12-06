@@ -1,6 +1,6 @@
 # Durum
 
-Son güncelleme: 2026-12-06 · Aşama: **temel** (alan çekirdeği ve göçler). Bu dosya her çalışma oturumunun sonunda güncellenir.
+Son güncelleme: 2026-12-06 · Aşama: **temel** (API, kimlik ve dört göz). Bu dosya her çalışma oturumunun sonunda güncellenir.
 
 ## Hedef
 
@@ -48,24 +48,41 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     eşleme parolası okuyucu role görünmüyor; kesmede okuma anında duruyor; tüketicinin kendi görünümü varken sunucu
     silinmiyor.
 
+- **Adım 3 (2026-12-06): API, kimlik, yetki, dört göz, denetim izi** (`api/`, `services/`, `security/`, `audit.py`,
+  `cli.py`, `db/0002_kimlik_ve_talep.sql`).
+  - Panel API'si: oturum, kullanıcılar, uygulamalar ve ortam örnekleri, sözleşmeler ve veri sınıfı, bağlantılar,
+    talepler (önizleme → gönderme → karar → geri çekme), onay kutusu, politika, denetim izi ve zincir doğrulaması.
+  - Kimlik ve oturum (ADR-0007): scrypt, hesap kilidi, IP başına sınır, `__Host-` çerez, üç katmanlı CSRF, ilk girişte
+    parola değişimi, güvenlik başlıkları (CSP), gövde sınırı, iç ayrıntısız hata.
+  - Dört göz (ADR-0006 eki): talep eden onaylayamaz; bir kişi sahip olduğu sıfatlarla tek kararda onaylar;
+    `distinct_approvers` ile her sıfat ayrı kişiden. Talep anında plan, açıklama ve gereksinim donar.
+  - **Demo onaylayıcı**: `esm-orchestrator demo-account --out DOSYA` → `demo.onayci` (güvenlik onaylayıcısı + bütün
+    uygulamaların sahibi, demo işaretli; üretimde `ORC_ALLOW_DEMO=1` olmadan giremez, panel uyarır).
+  - Komut satırı: `migrate`, `check` (hazırlık denetimi), `user create`, `demo-account`, `catalog import`,
+    `audit verify`, `serve`. Parola ekrana yazılmaz.
+  - Tehdit modeli ilk sürüm: `docs/02-guvenlik.md`.
+  - Testler: 145 (24'ü PostgreSQL). Canlı duman testi: sunucu açıldı, giriş, CSP, günlükte kullanıcı/parola yok.
+
 ## Bilinen eksikler
 
-- API, arayüz ve ajan henüz yok (Adım 3–6).
+- Arayüz ve ajan henüz yok (Adım 4–6); onaylanan talepler ajan gelene kadar "onaylandı"da bekler.
+- Onay politikası panelden değişmiyor (veritabanı ayarı); kurumsal kimlik sağlayıcısı (OIDC) yok.
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
 
 ## Sıradaki adımlar (sırayla)
 
-1. Adım 3: API, yerel giriş, roller ve uygulama sahipliği, talep ve dört gözlü onay, zincirli denetim izi.
-2. Adım 4: ajan (imza doğrulama, yerel değişmezler, üretici/tüketici bağdaştırıcıları, katalog, yoklama) ve gerçek
+1. Adım 4: ajan (imza doğrulama, yerel değişmezler, üretici/tüketici bağdaştırıcıları, katalog, yoklama) ve gerçek
    `postgres_fdw` ile uçtan uca test.
-3. Adım 5–6: arayüz; öneri motoru, sapma, etki analizi, katılım analizi.
-4. Adım 7–9: Evren/GRC/ITSM tohumu, güvenlik sıkılaştırma, kurulum paketi, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`.
+2. Adım 5–6: arayüz; öneri motoru, sapma, etki analizi, katılım analizi.
+3. Adım 7–9: Evren/GRC/ITSM tohumu, güvenlik sıkılaştırma, kurulum paketi, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`.
 
 ## Proje sahibinden beklenenler
 
 - GRC ve Evren'de şu an değişiklik yapılmıyor (talimat, 06.12.2026). Gereken düzenlemeler `docs/DIS-DEGISIKLIKLER.md`'de;
-  orkestratör bunlar yapılmış varsayılarak geliştiriliyor. GRC'deki `claude/fdw-hazirligi` dalı talimattan önce açıldı,
-  birleştirilmedi; silinmesi istenirse silinir.
-- Dört göz için en az bir güvenlik onaylayıcısı kim olacak (ADR-0006)?
+  orkestratör bunlar yapılmış varsayılarak geliştiriliyor.
+- GRC'deki `claude/fdw-hazirligi` dalının silinmesi istendi; bu oturumun git erişimi dal silmeye izin vermedi (403).
+  GitHub'da Branches sayfasından silinmeli.
+- Dört göz için şimdilik demo onaylayıcı kullanılıyor (proje sahibinin kararı, 06.12.2026); canlıya geçmeden gerçek
+  güvenlik onaylayıcısı tanımlanmalı.

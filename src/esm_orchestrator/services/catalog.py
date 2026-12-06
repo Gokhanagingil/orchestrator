@@ -1,0 +1,268 @@
+"""Uygulamalar, ortam örnekleri, sözleşmeler ve katalog alımı (ADR-0004)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from .. import audit
+from ..core import catalog as core_catalog
+from ..core import classify, names
+from ..core.approvals import Actor
+from ..core.model import Column, Contract, Endpoint, Instance, SharedObject
+from .errors import conflict, forbidden, invalid, not_found
+
+INSTANCE_SQL = """
+SELECT i.*, a.name AS app_name, a.adapter, e.name AS env_name, e.is_production, ag.id AS agent_id, ag.status AS agent_status,
+       ag.last_seen_at AS agent_last_seen
+  FROM orc.app_instance i
+  JOIN orc.app a ON a.key = i.app
+  JOIN orc.environment e ON e.key = i.env
+  LEFT JOIN orc.agent ag ON ag.instance_id = i.id AND ag.status <> 'revoked'
+"""
+CONTRACT_SQL = """
+SELECT c.*, i.app, i.env FROM orc.contract c JOIN orc.app_instance i ON i.id = c.instance_id
+"""
+
+
+# ---------------------------------------------------------------------------------------------------- uygulamalar
+
+def list_environments(conn: Any) -> list[dict[str, Any]]:
+    return conn.execute("SELECT key, name, is_production FROM orc.environment ORDER BY sort, key").fetchall()
+
+
+def app_names(conn: Any) -> dict[str, str]:
+    return {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM orc.app")}
+
+
+def list_apps(conn: Any) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT a.*, (SELECT coalesce(array_agg(o.username ORDER BY o.username), '{}') FROM orc.app_owner o "
+        "WHERE o.app = a.key) AS owners FROM orc.app a ORDER BY a.status = 'retired', a.name").fetchall()
+
+
+def get_app(conn: Any, key: str) -> dict[str, Any]:
+    row = conn.execute("SELECT a.*, (SELECT coalesce(array_agg(o.username ORDER BY o.username), '{}') FROM orc.app_owner o "
+                       "WHERE o.app = a.key) AS owners FROM orc.app a WHERE a.key = %s", (key,)).fetchone()
+    if row is None:
+        raise not_found("Uygulama")
+    return row
+
+
+def save_app(conn: Any, by: str, *, key: str, name: str, description: str = "", status: str = "active",
+             owner_group: str = "", adapter: str = "generic", repo_url: str | None = None, create: bool) -> None:
+    if not names.is_app_key(key):
+        raise invalid("Uygulama anahtarı 2–31 karakter: küçük harf ile başlar, küçük harf, rakam, alt çizgi.")
+    if adapter not in ("generic", "evren"):
+        raise invalid("Bağdaştırıcı generic ya da evren olmalı.")
+    if repo_url and not re.fullmatch(r"https://[A-Za-z0-9./_-]{3,200}", repo_url):
+        raise invalid("Depo adresi https:// ile başlamalı.")
+    exists = conn.execute("SELECT 1 FROM orc.app WHERE key = %s", (key,)).fetchone()
+    if create and exists:
+        raise conflict(f"{key} uygulaması zaten var.")
+    if not create and not exists:
+        raise not_found("Uygulama")
+    params = (name.strip(), description.strip(), status, owner_group.strip(), adapter, repo_url or None, key)
+    if create:
+        conn.execute("INSERT INTO orc.app (name, description, status, owner_group, adapter, repo_url, key) "
+                     "VALUES (%s, %s, %s, %s, %s, %s, %s)", params)
+    else:
+        conn.execute("UPDATE orc.app SET name = %s, description = %s, status = %s, owner_group = %s, adapter = %s, "
+                     "repo_url = %s, updated_at = now() WHERE key = %s", params)
+    audit.record(conn, by, "app_created" if create else "app_updated", "app", key, f"{name.strip()} ({key})",
+                 {"status": status, "adapter": adapter})
+
+
+# ---------------------------------------------------------------------------------------------------- örnekler
+
+def instance_model(row: dict[str, Any]) -> Instance:
+    return Instance(row["app"], row["env"], Endpoint(row["db_host"], row["db_name"], row["db_port"], row["sslmode"]),
+                    row["is_production"], row["adapter"], row["role_prefix"],
+                    str(row["agent_id"]) if row.get("agent_id") else None)
+
+
+def find_instance(conn: Any, app: str, env: str) -> dict[str, Any] | None:
+    return conn.execute(INSTANCE_SQL + " WHERE i.app = %s AND i.env = %s", (app, env)).fetchone()
+
+
+def list_instances(conn: Any, app: str | None = None) -> list[dict[str, Any]]:
+    if app:
+        return conn.execute(INSTANCE_SQL + " WHERE i.app = %s ORDER BY e.sort", (app,)).fetchall()
+    return conn.execute(INSTANCE_SQL + " ORDER BY i.app, e.sort").fetchall()
+
+
+def save_instance(conn: Any, by: str, *, app: str, env: str, db_host: str, db_name: str, db_port: int = 5432,
+                  sslmode: str = "verify-full", role_prefix: str = "esm_share_", reader_roles: list[str] | None = None,
+                  notes: str = "") -> int:
+    get_app(conn, app)
+    if not conn.execute("SELECT 1 FROM orc.environment WHERE key = %s", (env,)).fetchone():
+        raise not_found("Ortam")
+    reader_roles = reader_roles or []
+    bad = [r for r in reader_roles if not names.is_ident(r) or r in names.RESERVED_ROLES]
+    if bad:
+        raise invalid(f"Geçersiz okuyucu rol: {', '.join(bad)}")
+    if sslmode == "disable":
+        raise invalid("FDW bağlantısı şifresiz olamaz; sslmode en az require olmalı (verify-full önerilir).")
+    row = conn.execute(
+        "INSERT INTO orc.app_instance (app, env, db_host, db_port, db_name, sslmode, role_prefix, reader_roles, notes) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (app, env) DO UPDATE SET db_host = EXCLUDED.db_host, "
+        "db_port = EXCLUDED.db_port, db_name = EXCLUDED.db_name, sslmode = EXCLUDED.sslmode, "
+        "role_prefix = EXCLUDED.role_prefix, reader_roles = EXCLUDED.reader_roles, notes = EXCLUDED.notes, "
+        "updated_at = now() RETURNING id",
+        (app, env, db_host, db_port, db_name, sslmode, role_prefix, reader_roles, notes)).fetchone()
+    audit.record(conn, by, "instance_saved", "instance", row["id"], f"{app} · {env}: {db_host}:{db_port}/{db_name}",
+                 {"sslmode": sslmode, "reader_roles": reader_roles})
+    return row["id"]
+
+
+# ---------------------------------------------------------------------------------------------------- sözleşmeler
+
+def contract_model(row: dict[str, Any]) -> Contract:
+    objects = []
+    for o in row["content"].get("objects", []):
+        cols = tuple(Column(c["name"], c["type"], c.get("description", ""), c.get("classification", "internal"),
+                            c.get("position", 0)) for c in o.get("columns", []))
+        objects.append(SharedObject(o["name"], o.get("kind", "view"), o.get("description", ""), cols))
+    return Contract(row["app"], row["env"], row["schema_name"], row["version"], tuple(objects), row["status"])
+
+
+def find_contract(conn: Any, app: str, env: str, schema: str) -> dict[str, Any] | None:
+    return conn.execute(CONTRACT_SQL + " WHERE i.app = %s AND i.env = %s AND c.schema_name = %s",
+                        (app, env, schema)).fetchone()
+
+
+def get_contract(conn: Any, contract_id: int) -> dict[str, Any]:
+    row = conn.execute(CONTRACT_SQL + " WHERE c.id = %s", (contract_id,)).fetchone()
+    if row is None:
+        raise not_found("Sözleşme")
+    return row
+
+
+def list_contracts(conn: Any, app: str | None = None, env: str | None = None) -> list[dict[str, Any]]:
+    where, params = [], []
+    if app:
+        where.append("i.app = %s")
+        params.append(app)
+    if env:
+        where.append("i.env = %s")
+        params.append(env)
+    sql_ = CONTRACT_SQL + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY i.app, i.env, c.schema_name"
+    return conn.execute(sql_, params).fetchall()
+
+
+def _content(contract: Contract, snap_share: dict[str, Any], overrides: dict[tuple[str, str, str], str]) -> dict[str, Any]:
+    """Sözleşme içeriği (JSON): sütun başına sınıf ve sınıfın kaynağı (sahip kararı, üretici beyanı, tahmin)."""
+    declared = {(o["name"], c["name"]): c.get("classification") for o in snap_share.get("objects") or []
+                for c in o.get("columns") or []}
+    objects = []
+    for obj in contract.objects:
+        cols = []
+        for col in obj.columns:
+            key = (contract.schema, obj.name, col.name)
+            if key in overrides:
+                source, reason = "owner", "üretici sahibinin kararı"
+            elif declared.get((obj.name, col.name)):
+                source, reason = "producer", "üretici uygulamanın beyanı"
+            else:
+                source, reason = "guess", classify.guess(col.name, col.description).reason
+            cols.append({"name": col.name, "type": col.data_type, "description": col.description,
+                         "position": col.position, "classification": col.classification, "class_source": source,
+                         "class_reason": reason})
+        objects.append({"name": obj.name, "kind": obj.kind, "description": obj.description, "columns": cols})
+    return {"objects": objects}
+
+
+def _overrides(conn: Any, instance_id: int) -> dict[tuple[str, str, str], str]:
+    return {(r["schema_name"], r["object_name"], r["column_name"]): r["classification"]
+            for r in conn.execute("SELECT * FROM orc.column_class WHERE instance_id = %s", (instance_id,))}
+
+
+def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) -> dict[str, Any]:
+    """Ajan katalogunu alır: sözleşmeleri günceller, farkları kaydeder. İş verisi içermez (yalnız şema meta verisi)."""
+    if not isinstance(snap, dict) or snap.get("v") != core_catalog.SNAPSHOT_VERSION:
+        raise invalid("Katalog biçimi desteklenmiyor.")
+    shares = snap.get("shares") or []
+    if not isinstance(shares, list) or len(shares) > 50:
+        raise invalid("Katalog en çok 50 paylaşım şeması içerebilir.")
+    inst = conn.execute(INSTANCE_SQL + " WHERE i.id = %s", (instance_id,)).fetchone()
+    if inst is None:
+        raise not_found("Uygulama örneği")
+    for share in shares:
+        if not names.is_ident(share.get("schema")) or names.share_version(share["schema"]) is None:
+            raise invalid(f"Paylaşım şeması adı sürüm eki taşımalı (ör. share_v1): {share.get('schema')!r}")
+        for obj in share.get("objects") or []:
+            if not names.is_ident(obj.get("name")):
+                raise invalid(f"Geçersiz görünüm adı: {obj.get('name')!r}")
+            for col in obj.get("columns") or []:
+                if not names.is_ident(col.get("name")) or not isinstance(col.get("type"), str):
+                    raise invalid(f"Geçersiz sütun: {obj.get('name')}.{col.get('name')!r}")
+    raw = json.dumps(snap, sort_keys=True, ensure_ascii=False)
+    taken_at = snap.get("taken_at") or datetime.now(UTC).isoformat()
+    conn.execute("INSERT INTO orc.catalog_snapshot (instance_id, taken_at, digest, content) VALUES (%s, %s, %s, %s::jsonb)",
+                 (instance_id, taken_at, hashlib.sha256(raw.encode()).hexdigest(), raw))
+    overrides = _overrides(conn, instance_id)
+    contracts = core_catalog.contracts_from_snapshot(inst["app"], inst["env"], snap, overrides)
+    by_schema = {s["schema"]: s for s in shares}
+    summary: dict[str, Any] = {"new": [], "changed": {}, "retired": []}
+    seen = set()
+    for contract in contracts:
+        seen.add(contract.schema)
+        content = _content(contract, by_schema[contract.schema], overrides)
+        existing = conn.execute("SELECT * FROM orc.contract WHERE instance_id = %s AND schema_name = %s FOR UPDATE",
+                                (instance_id, contract.schema)).fetchone()
+        if existing is None:
+            conn.execute("INSERT INTO orc.contract (instance_id, schema_name, version, content) VALUES (%s, %s, %s, %s)",
+                         (instance_id, contract.schema, contract.version, json.dumps(content, ensure_ascii=False)))
+            summary["new"].append(contract.schema)
+            continue
+        old = contract_model({**existing, "app": inst["app"], "env": inst["env"]})
+        changes = core_catalog.diff(old, contract)
+        for ch in changes:
+            conn.execute("INSERT INTO orc.contract_change (contract_id, kind, object_name, column_name, old_value, "
+                         "new_value, breaking) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (existing["id"], ch.kind, ch.object, ch.column, ch.old, ch.new, ch.breaking))
+        status = "published" if existing["status"] == "retired" else existing["status"]
+        conn.execute("UPDATE orc.contract SET content = %s, last_seen_at = now(), status = %s WHERE id = %s",
+                     (json.dumps(content, ensure_ascii=False), status, existing["id"]))
+        if changes:
+            summary["changed"][contract.schema] = [c.text() for c in changes]
+    for row in conn.execute("SELECT id, schema_name FROM orc.contract WHERE instance_id = %s AND status <> 'retired'",
+                            (instance_id,)).fetchall():
+        if row["schema_name"] not in seen:
+            conn.execute("UPDATE orc.contract SET status = 'retired' WHERE id = %s", (row["id"],))
+            summary["retired"].append(row["schema_name"])
+    total = len(summary["new"]) + len(summary["changed"]) + len(summary["retired"])
+    audit.record(conn, by, "catalog_ingested", "instance", instance_id,
+                 f"{inst['app']} · {inst['env']} katalogu alındı" + (f" ({total} sözleşmede değişiklik)" if total else ""),
+                 {"new": summary["new"], "changed": sorted(summary["changed"]), "retired": summary["retired"]})
+    return summary
+
+
+def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column: str, classification: str,
+                       note: str = "") -> None:
+    """Üretici sahibi (ya da güvenlik onaylayıcısı) sütun sınıfını belirler; sözleşme içeriği hemen güncellenir."""
+    row = get_contract(conn, contract_id)
+    if not (row["app"] in who.owns or "security_approver" in who.roles):
+        raise forbidden("Veri sınıfını üretici uygulamanın sahibi ya da güvenlik onaylayıcısı belirler.")
+    if classification not in classify.ORDER:
+        raise invalid("Veri sınıfı public, internal, personal ya da restricted olmalı.")
+    content = row["content"]
+    target = next((c for o in content.get("objects", []) if o["name"] == obj for c in o["columns"] if c["name"] == column),
+                  None)
+    if target is None:
+        raise not_found("Sütun")
+    old = target["classification"]
+    conn.execute("INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, note, "
+                 "set_by) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (instance_id, schema_name, object_name, "
+                 "column_name) DO UPDATE SET classification = EXCLUDED.classification, note = EXCLUDED.note, "
+                 "set_by = EXCLUDED.set_by, set_at = now()",
+                 (row["instance_id"], row["schema_name"], obj, column, classification, note[:500], who.username))
+    target.update(classification=classification, class_source="owner", class_reason="üretici sahibinin kararı")
+    conn.execute("UPDATE orc.contract SET content = %s WHERE id = %s", (json.dumps(content, ensure_ascii=False), contract_id))
+    lowered = classify.ORDER.index(classification) < classify.ORDER.index(old)
+    audit.record(conn, who.username, "classification_set", "contract", contract_id,
+                 f"{row['schema_name']}.{obj}.{column}: {classify.LABELS[old]} → {classify.LABELS[classification]}"
+                 + (" (sınıf düşürüldü)" if lowered else ""),
+                 {"old": old, "new": classification, "note": note[:500], "lowered": lowered})

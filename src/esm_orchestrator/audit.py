@@ -1,0 +1,82 @@
+"""Denetim izi: her yazma işlemi zincirli kayda düşer (CLAUDE.md kural 9).
+
+Her kaydın özeti, bir öncekinin özetini ve kaydın kanonik içeriğini kapsar; bir kayıt değişir ya da silinirse zincir
+``verify`` ile kırık görünür (tablo ayrıca tetikleyiciyle yalnız eklenir). Ayrıntıya sır yazılmaz: anahtar adı sır
+çağrıştıranlar ``[gizli]`` olur.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+LOCK_KEY = 0x45534D4F52430002
+GENESIS = "0" * 64
+_SENSITIVE = re.compile(r"pass|parola|sifre|şifre|secret|token|verifier|private|cookie|csrf|sslkey", re.I)
+
+ACTION_LABELS = {
+    "login": "Giriş", "login_failed": "Hatalı giriş", "logout": "Çıkış", "password_changed": "Parola değişti",
+    "password_reset": "Parola sıfırlandı", "user_created": "Kullanıcı eklendi", "user_updated": "Kullanıcı güncellendi",
+    "app_created": "Uygulama eklendi", "app_updated": "Uygulama güncellendi", "instance_saved": "Veritabanı kaydedildi",
+    "catalog_ingested": "Katalog alındı", "classification_set": "Veri sınıfı değişti",
+    "request_created": "Talep açıldı", "request_approved": "Talep onaylandı", "request_rejected": "Talep reddedildi",
+    "approval_given": "Onay verildi", "request_cancelled": "Talep geri çekildi", "policy_changed": "Onay politikası değişti",
+}
+
+
+def scrub(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: ("[gizli]" if _SENSITIVE.search(str(k)) else scrub(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    return value
+
+
+def _canonical(body: dict[str, Any]) -> bytes:
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+
+
+def digest(prev_hash: str, at: datetime, actor: str, action: str, object_type: str, object_id: str, summary: str,
+           detail: dict[str, Any]) -> str:
+    body = {"at": at.astimezone(UTC).isoformat(), "actor": actor, "action": action, "object_type": object_type,
+            "object_id": object_id, "summary": summary, "detail": detail}
+    return hashlib.sha256(prev_hash.encode("ascii") + b"|" + _canonical(body)).hexdigest()
+
+
+def record(conn: Any, actor: str, action: str, object_type: str, object_id: str | int, summary: str,
+           detail: dict[str, Any] | None = None) -> int:
+    """Kaydı çağıranın işlemi içinde ekler (iş geri alınırsa kayıt da geri alınır)."""
+    detail = json.loads(_canonical(scrub(detail or {})))
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    last = conn.execute("SELECT hash FROM orc.audit_event ORDER BY id DESC LIMIT 1").fetchone()
+    prev = _first(last) if last else GENESIS
+    at = datetime.now(UTC)
+    h = digest(prev, at, actor, action, object_type, str(object_id), summary, detail)
+    row = conn.execute("INSERT INTO orc.audit_event (at, actor, action, object_type, object_id, summary, detail, prev_hash, "
+                       "hash) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) RETURNING id",
+                       (at, actor, action, object_type, str(object_id), summary, json.dumps(detail, ensure_ascii=False),
+                        prev, h)).fetchone()
+    return _first(row)
+
+
+def verify(conn: Any) -> dict[str, Any]:
+    """Zinciri baştan doğrular. Sonuç: geçerli mi, kayıt sayısı, ilk kırık kaydın numarası."""
+    prev = GENESIS
+    count = 0
+    cur = conn.execute("SELECT id, at, actor, action, object_type, object_id, summary, detail, prev_hash, hash "
+                       "FROM orc.audit_event ORDER BY id")
+    for row in cur:
+        r = row if isinstance(row, dict) else dict(zip([d.name for d in cur.description], row, strict=True))
+        count += 1
+        expected = digest(prev, r["at"], r["actor"], r["action"], r["object_type"], r["object_id"], r["summary"],
+                          r["detail"])
+        if r["prev_hash"] != prev or r["hash"] != expected:
+            return {"ok": False, "count": count, "broken_at": r["id"]}
+        prev = r["hash"]
+    return {"ok": True, "count": count, "broken_at": None}
+
+
+def _first(row: Any) -> Any:
+    return next(iter(row.values())) if isinstance(row, dict) else row[0]

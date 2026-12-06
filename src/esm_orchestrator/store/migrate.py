@@ -9,6 +9,8 @@ import re
 from importlib import resources
 from typing import Any
 
+from psycopg.rows import tuple_row
+
 LOCK_KEY = 0x45534D4F52430001     # "ESMORC" + 1: aynı anda iki örnek göç uygulamaz
 _NAME = re.compile(r"^(?P<version>[0-9]{4})_(?P<name>[a-z0-9_]+)\.sql$")
 
@@ -36,7 +38,8 @@ def apply(conn: Any) -> list[str]:
         conn.execute("""CREATE TABLE IF NOT EXISTS orc.schema_migration (
                           version integer PRIMARY KEY, name text NOT NULL, checksum text NOT NULL,
                           applied_at timestamptz NOT NULL DEFAULT now())""")
-        applied = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT version, name, checksum FROM orc.schema_migration")}
+        cur = conn.cursor(row_factory=tuple_row)     # bağlantının satır biçimi ne olursa olsun
+        applied = {r[0]: (r[1], r[2]) for r in cur.execute("SELECT version, name, checksum FROM orc.schema_migration")}
         for version, name, text in available():
             if version in applied:
                 if applied[version][1] != checksum(text):
@@ -52,7 +55,8 @@ def apply(conn: Any) -> list[str]:
 def status(conn: Any) -> dict[str, Any]:
     """Uygulanmış ve bekleyen göçler (sürüm, ad)."""
     have: set[int] = set()
-    if conn.execute("SELECT to_regclass('orc.schema_migration')").fetchone()[0]:
-        have = {r[0] for r in conn.execute("SELECT version FROM orc.schema_migration")}
+    cur = conn.cursor(row_factory=tuple_row)
+    if cur.execute("SELECT to_regclass('orc.schema_migration')").fetchone()[0]:
+        have = {r[0] for r in cur.execute("SELECT version FROM orc.schema_migration")}
     pending = [f"{v:04d}_{n}" for v, n, _ in available() if v not in have]
     return {"applied": sorted(have), "pending": pending}

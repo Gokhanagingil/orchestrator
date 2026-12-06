@@ -165,8 +165,6 @@ def preview(op: dict[str, Any]) -> list[str]:
                 "ardından: evren share-consumers apply --file <dosya> --by esm-orchestrator"]
     if kind == "evren_consumer_remove":
         return [f"-- Evren aracı: '{op['name']}' tüketicisi dosyadan çıkarılır ve kapatılır (giriş kapanır)"]
-    if kind == "share_role" and op.get("verifier"):
-        op = dict(op, verifier="SCRAM-SHA-256$…(doğrulayıcı)")
-        return [s.as_string(None).replace("'SCRAM-SHA-256$…(doğrulayıcı)'", "'SCRAM-SHA-256$…'")
-                for s in share_role(op)]
+    if kind == "share_role" and op["method"] == "scram":    # doğrulayıcı henüz yoksa da (onaydan önce) aynı görünüm
+        return [s.as_string(None) for s in share_role(dict(op, verifier="SCRAM-SHA-256$…"))]
     return [s.as_string(None) for s in _SQL_OPS[kind](op)]

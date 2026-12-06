@@ -18,7 +18,26 @@ DEFAULT_POLICY = {
     "security_on_production": True,     # üretim ortamında güvenlik onaylayıcısı
     "security_on_personal": True,       # kişisel veri sınıfında güvenlik onaylayıcısı
     "consumer_owner_on_revoke": False,  # kesmede tüketici sahibinin de onayı (öntanımlı: üretici ya da tüketici yeter)
+    "distinct_approvers": False,        # açıkken her sıfat ayrı bir kişiden gelir (altı göz); öntanımlı: dört göz
 }
+POLICY_LABELS = {
+    "producer_owner_always": "Her talepte üretici uygulama sahibinin onayı",
+    "security_on_production": "Üretim ortamında güvenlik onayı",
+    "security_on_personal": "Kişisel veride güvenlik onayı",
+    "consumer_owner_on_revoke": "Bağlantı kesmede tüketici sahibinin de onayı",
+    "distinct_approvers": "Her onay sıfatı ayrı bir kişiden gelsin",
+}
+
+
+def normalize_policy(value: dict | None) -> dict[str, bool]:
+    """Kayıtlı politikayı öntanımlılarla birleştirir; bilinmeyen anahtar ya da mantıksal olmayan değer reddedilir."""
+    value = value or {}
+    unknown = sorted(set(value) - set(DEFAULT_POLICY))
+    if unknown:
+        raise ValueError(f"bilinmeyen politika anahtarı: {', '.join(unknown)}")
+    if any(not isinstance(v, bool) for v in value.values()):
+        raise ValueError("politika değerleri true ya da false olmalı")
+    return {**DEFAULT_POLICY, **value}
 
 
 @dataclass(frozen=True)
@@ -44,10 +63,17 @@ class Actor:
 class Requirement:
     needed: list[str]                             # karşılanması gereken onay rolleri (her biri bir kez)
     reasons: dict[str, str] = field(default_factory=dict)
+    distinct: bool = False                        # her sıfat ayrı kişiden mi (talep anındaki politika; talep süresince donar)
 
 
 def requirement(facts: RequestFacts, policy: dict | None = None) -> Requirement:
-    p = {**DEFAULT_POLICY, **(policy or {})}
+    p = normalize_policy(policy)
+    req = _requirement(facts, p)
+    req.distinct = p["distinct_approvers"]
+    return req
+
+
+def _requirement(facts: RequestFacts, p: dict[str, bool]) -> Requirement:
     needed: list[str] = []
     reasons: dict[str, str] = {}
     if facts.kind == "revoke":
@@ -100,17 +126,31 @@ class Decision:
 
 
 def evaluate(req: Requirement, approvals: list[tuple[str, str, str]]) -> Decision:
-    """``approvals``: (kullanıcı, sıfat, karar: approve|reject). Bir ret talebi düşürür. Aynı kişi iki sıfatı birden
-    karşılayamaz: dört göz kişi sayısıyla da sağlanır (her gereksinim farklı bir kişiden)."""
+    """``approvals``: (kullanıcı, sıfat, karar: approve|reject). Bir ret talebi düşürür.
+
+    Talep eden zaten onay veremez (``capacities``); dört göz böylece sağlanır. ``req.distinct`` açıksa aynı kişi iki
+    sıfatı birden karşılayamaz (her gereksinim ayrı bir kişiden)."""
     for user, _cap, verdict in approvals:
         if verdict == "reject":
             return Decision(False, list(req.needed), rejected_by=user)
     used_people: set[str] = set()
     missing = []
     for need in req.needed:
-        match = next((u for u, cap, v in approvals if cap == need and v == "approve" and u not in used_people), None)
+        match = next((u for u, cap, v in approvals if cap == need and v == "approve"
+                      and not (req.distinct and u in used_people)), None)
         if match is None:
             missing.append(need)
         else:
             used_people.add(match)
     return Decision(not missing, missing)
+
+
+def to_fill(req: Requirement, approvals: list[tuple[str, str, str]], caps: list[str], username: str) -> list[str]:
+    """Bu kişinin şimdi onaylayınca karşılayacağı sıfatlar (eksik olanlardan, sahip olduğu sıfatlarla)."""
+    missing = evaluate(req, approvals).missing
+    mine = [c for c in missing if c in caps]
+    if req.distinct:
+        if any(u == username for u, _c, _v in approvals):
+            return []
+        return mine[:1]
+    return mine

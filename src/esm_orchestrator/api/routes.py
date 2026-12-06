@@ -1,0 +1,313 @@
+"""API uç noktaları. Her yazan uç: oturum + CSRF + köken + yetki + denetim izi (servis katmanında)."""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import JSONResponse
+
+from .. import __version__, audit
+from ..core import approvals
+from ..security import sessions
+from ..services import catalog, identity, requests
+from ..services.errors import forbidden, not_found
+from . import schemas
+from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
+
+router = APIRouter(prefix="/api")
+
+
+def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"error": {"code": code, "message": message}}
+    if details is not None:
+        body["error"]["details"] = details
+    return body
+
+
+# ---------------------------------------------------------------------------------------------------- sağlık
+
+@router.get("/health")
+def health(conn: Any = Depends(get_conn)) -> dict[str, Any]:
+    conn.execute("SELECT 1")
+    return {"status": "ok", "version": __version__}
+
+
+# ---------------------------------------------------------------------------------------------------- oturum
+
+def _session_view(ctx_conn: Any, username: str, token: str, s: Any) -> dict[str, Any]:
+    me = identity.profile(ctx_conn, username)
+    out = {"user": me, "csrf": sessions.csrf_for(token), "mode": s.mode,
+           "idle_minutes": s.session_idle_minutes, "version": __version__}
+    if "admin" in me["roles"] or "security_approver" in me["roles"]:
+        out["warnings"] = identity.warnings(ctx_conn, s.allow_demo)
+    return out
+
+
+@router.post("/session")
+def login(body: schemas.LoginIn, request: Request, response: Response, conn: Any = Depends(get_conn)) -> Any:
+    s = settings(request)
+    check_origin(request, s)
+    ip = client_ip(request)
+    if not request.app.state.login_limiter.allow(ip):
+        return JSONResponse(status_code=429, content=error_body(
+            "rate_limited", "Çok fazla giriş denemesi. Birkaç dakika sonra yeniden deneyin."))
+    result = identity.login(conn, body.username, body.password, client_ip=ip, allow_demo=s.allow_demo,
+                            threshold=s.lockout_threshold, lockout_minutes=s.lockout_minutes)
+    if not result.ok:
+        message = ("Demo hesapları bu kurulumda kapalı." if result.reason == "demo_disabled"
+                   else "Kullanıcı adı ya da parola hatalı (çok sayıda hatalı denemede hesap bir süre kilitlenir).")
+        return JSONResponse(status_code=401, content=error_body("login_failed", message))
+    old = request.cookies.get(s.cookie_name)
+    if old:
+        sessions.destroy(conn, old)
+    user = result.user
+    assert user is not None
+    token = sessions.create(conn, user["username"], user["session_version"], max_hours=s.session_max_hours,
+                            client_ip=ip, user_agent=request.headers.get("user-agent", ""))
+    _set_cookie(response, s, token)
+    return _session_view(conn, user["username"], token, s)
+
+
+def _set_cookie(response: Response, s: Any, token: str) -> None:
+    response.set_cookie(s.cookie_name, token, max_age=s.session_max_hours * 3600, path="/", secure=s.secure_cookies,
+                        httponly=True, samesite="strict")
+
+
+@router.get("/session")
+def session_info(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return _session_view(ctx.conn, ctx.username, ctx.token, ctx.settings)
+
+
+@router.delete("/session")
+def logout(response: Response, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    sessions.destroy(ctx.conn, ctx.token)
+    audit.record(ctx.conn, ctx.username, "logout", "user", ctx.username, "Çıkış")
+    response.delete_cookie(ctx.settings.cookie_name, path="/", secure=ctx.settings.secure_cookies, httponly=True,
+                           samesite="strict")
+    return {"ok": True}
+
+
+@router.post("/session/password")
+def change_password(body: schemas.PasswordIn, request: Request, response: Response, ctx: Ctx = Depends(auth)) -> Any:
+    identity.set_password(ctx.conn, ctx.username, ctx.username, body.new, current=body.current)
+    # Parola değişince bütün oturumlar düşer; bu tarayıcıya yeni oturum açılır (oturum sabitlemeye karşı yeni belirteç).
+    user = ctx.conn.execute("SELECT session_version FROM orc.user_account WHERE username = %s", (ctx.username,)).fetchone()
+    sessions.destroy_all(ctx.conn, ctx.username)
+    token = sessions.create(ctx.conn, ctx.username, user["session_version"], max_hours=ctx.settings.session_max_hours,
+                            client_ip=ctx.ip, user_agent=request.headers.get("user-agent", ""))
+    _set_cookie(response, ctx.settings, token)
+    return _session_view(ctx.conn, ctx.username, token, ctx.settings)
+
+
+# ---------------------------------------------------------------------------------------------------- kullanıcılar
+
+@router.get("/users")
+def users(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require("admin", "auditor")
+    return {"items": identity.list_users(ctx.conn), "roles": identity.ROLE_LABELS}
+
+
+@router.post("/users", status_code=201)
+def create_user(body: schemas.UserIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require("admin")
+    password = identity.create_user(ctx.conn, ctx.username, username=body.username, display_name=body.display_name,
+                                    email=body.email, roles=body.roles, owns=body.owns)
+    return {"username": body.username, "one_time_password": password,
+            "note": "Bu parola yalnız bir kez gösterilir; kullanıcı ilk girişte değiştirir."}
+
+
+@router.patch("/users/{username}")
+def update_user(username: str, body: schemas.UserPatch, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require("admin")
+    identity.update_user(ctx.conn, ctx.username, username, display_name=body.display_name, roles=body.roles,
+                         owns=body.owns, disabled=body.disabled)
+    return {"ok": True}
+
+
+@router.post("/users/{username}/reset-password")
+def reset_password(username: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require("admin")
+    if username == ctx.username:
+        raise forbidden("Kendi parolanızı Hesabım ekranından değiştirin.")
+    return {"one_time_password": identity.reset_password(ctx.conn, ctx.username, username),
+            "note": "Bu parola yalnız bir kez gösterilir; kullanıcının açık oturumları kapandı."}
+
+
+# ---------------------------------------------------------------------------------------------------- katalog
+
+@router.get("/environments")
+def environments(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": catalog.list_environments(ctx.conn)}
+
+
+@router.get("/apps")
+def apps(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": catalog.list_apps(ctx.conn)}
+
+
+@router.post("/apps", status_code=201)
+def create_app(body: schemas.AppIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require("admin")
+    catalog.save_app(ctx.conn, ctx.username, create=True, **body.model_dump())
+    return {"key": body.key}
+
+
+@router.get("/apps/{key}")
+def app_detail(key: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    app = catalog.get_app(ctx.conn, key)
+    return {"app": app, "instances": catalog.list_instances(ctx.conn, key),
+            "contracts": [_contract_summary(c) for c in catalog.list_contracts(ctx.conn, app=key)]}
+
+
+@router.put("/apps/{key}")
+def update_app(key: str, body: schemas.AppPatch, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    if "admin" not in ctx.actor.roles and key not in ctx.actor.owns:
+        raise forbidden("Uygulamayı platform yöneticisi ya da sahibi düzenler.")
+    catalog.save_app(ctx.conn, ctx.username, key=key, create=False, **body.model_dump())
+    return {"ok": True}
+
+
+@router.put("/apps/{key}/instances/{env}")
+def save_instance(key: str, env: str, body: schemas.InstanceIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    if "admin" not in ctx.actor.roles and key not in ctx.actor.owns:
+        raise forbidden("Veritabanı bilgisini platform yöneticisi ya da uygulama sahibi girer.")
+    return {"id": catalog.save_instance(ctx.conn, ctx.username, app=key, env=env, **body.model_dump())}
+
+
+def _contract_summary(row: dict[str, Any]) -> dict[str, Any]:
+    objs = row["content"].get("objects", [])
+    classes: dict[str, int] = {}
+    for o in objs:
+        for c in o["columns"]:
+            classes[c["classification"]] = classes.get(c["classification"], 0) + 1
+    return {"id": row["id"], "app": row["app"], "env": row["env"], "schema": row["schema_name"], "version": row["version"],
+            "status": row["status"], "objects": len(objs), "columns": sum(len(o["columns"]) for o in objs),
+            "classes": classes, "last_seen_at": row["last_seen_at"]}
+
+
+@router.get("/contracts")
+def contracts(app: str | None = None, env: str | None = None, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": [_contract_summary(c) for c in catalog.list_contracts(ctx.conn, app, env)]}
+
+
+@router.get("/contracts/{contract_id}")
+def contract_detail(contract_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    row = catalog.get_contract(ctx.conn, contract_id)
+    changes = ctx.conn.execute("SELECT detected_at, kind, object_name, column_name, old_value, new_value, breaking "
+                               "FROM orc.contract_change WHERE contract_id = %s ORDER BY id DESC LIMIT 200",
+                               (contract_id,)).fetchall()
+    return {**_contract_summary(row), "description": row["description"], "content": row["content"], "changes": changes,
+            "can_classify": row["app"] in ctx.actor.owns or "security_approver" in ctx.actor.roles}
+
+
+@router.put("/contracts/{contract_id}/columns/{obj}/{column}/classification")
+def set_classification(contract_id: int, obj: str, column: str, body: schemas.ClassificationIn,
+                       ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    catalog.set_classification(ctx.conn, ctx.actor, contract_id, obj, column, body.classification, body.note)
+    return {"ok": True}
+
+
+@router.get("/subscriptions")
+def subscriptions(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    rows = ctx.conn.execute(
+        "SELECT s.id, s.status, s.health, s.created_at, s.updated_at, s.spec->>'consumer' AS consumer, "
+        "s.spec->>'producer' AS producer, s.spec->>'env' AS env, s.spec->>'schema' AS schema_name, "
+        "(SELECT count(*) FROM jsonb_each(s.spec->'selection')) AS objects FROM orc.subscription s ORDER BY s.id").fetchall()
+    return {"items": rows}
+
+
+@router.get("/subscriptions/{sub_id}")
+def subscription_detail(sub_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    row = ctx.conn.execute("SELECT * FROM orc.subscription WHERE id = %s", (sub_id,)).fetchone()
+    if row is None:
+        raise not_found("Bağlantı")
+    history = ctx.conn.execute("SELECT id, kind, status, requested_by, created_at FROM orc.change_request "
+                               "WHERE subscription_id = %s ORDER BY id DESC", (sub_id,)).fetchall()
+    return {**row, "requests": history}
+
+
+# ---------------------------------------------------------------------------------------------------- talepler
+
+def _draft(ctx: Ctx, body: schemas.RequestIn) -> requests.Draft:
+    return requests.prepare(ctx.conn, ctx.actor, body.kind, spec=body.spec.as_spec() if body.spec else None,
+                            subscription_id=body.subscription_id, emergency=body.emergency)
+
+
+@router.post("/requests/preview")
+def preview_request(body: schemas.RequestIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """Gönderilmeden önce: doğrulama, sade özet, plan adımları, SQL önizlemesi ve gerekecek onaylar."""
+    return _draft(ctx, body).view()
+
+
+@router.post("/requests", status_code=201)
+def create_request(body: schemas.RequestIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    draft = _draft(ctx, body)
+    rid = requests.submit(ctx.conn, ctx.actor, draft, justification=body.justification, external_ref=body.external_ref)
+    return {"id": rid, "code": f"T-{rid}"}
+
+
+@router.get("/requests")
+def list_requests(status: str | None = Query(default=None, max_length=20), mine: bool = False,
+                  ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": requests.list_requests(ctx.conn, ctx.actor, status=status, mine=mine)}
+
+
+@router.get("/requests/{rid}")
+def request_detail(rid: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return requests.get(ctx.conn, ctx.actor, rid)
+
+
+@router.post("/requests/{rid}/decision")
+def decide(rid: int, body: schemas.DecisionIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return requests.decide(ctx.conn, ctx.actor, rid, body.verdict, body.comment)
+
+
+@router.post("/requests/{rid}/cancel")
+def cancel(rid: int, body: schemas.CancelIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    requests.cancel(ctx.conn, ctx.actor, rid, body.reason)
+    return {"ok": True}
+
+
+@router.get("/inbox")
+def inbox(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": requests.inbox(ctx.conn, ctx.actor)}
+
+
+@router.get("/policy")
+def get_policy(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    p = requests.policy(ctx.conn)
+    return {"policy": p, "labels": approvals.POLICY_LABELS}
+
+
+# ---------------------------------------------------------------------------------------------------- denetim izi
+
+AUDIT_ROLES = ("admin", "auditor", "security_approver")
+
+
+@router.get("/audit")
+def audit_list(object_type: str | None = Query(default=None, max_length=30),
+               object_id: str | None = Query(default=None, max_length=60),
+               actor: str | None = Query(default=None, max_length=64), before: int | None = None,
+               limit: int = Query(default=100, ge=1, le=500), ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require(*AUDIT_ROLES)
+    where, params = [], []
+    for col, val in (("object_type", object_type), ("object_id", object_id), ("actor", actor)):
+        if val:
+            where.append(f"{col} = %s")
+            params.append(val)
+    if before:
+        where.append("id < %s")
+        params.append(before)
+    sql_ = ("SELECT id, at, actor, action, object_type, object_id, summary, detail FROM orc.audit_event"
+            + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT %s")
+    rows = ctx.conn.execute(sql_, [*params, limit]).fetchall()
+    for r in rows:
+        r["action_label"] = audit.ACTION_LABELS.get(r["action"], r["action"])
+    return {"items": rows}
+
+
+@router.get("/audit/verify")
+def audit_verify(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    ctx.require(*AUDIT_ROLES)
+    return audit.verify(ctx.conn)
+

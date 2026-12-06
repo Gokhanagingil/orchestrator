@@ -9,4 +9,5 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0003](0003-fdw-kimlik-dogrulama.md) | FDW kimlik doğrulama: SCRAM doğrulayıcı değişimi (öntanımlı), kurum sertifikası |
 | [0004](0004-sozlesme-ve-abonelik-modeli.md) | Sözleşme ve abonelik: sütun düzeyinde abonelik, katalogdan açık yabancı tablo, sürüm kuralları |
 | [0005](0005-uygulama-yigini.md) | Uygulama yığını: Python 3.12, FastAPI, psycopg 3, derlemesiz arayüz |
-| [0006](0006-ortamlar-ve-onay-politikasi.md) | Ortamlar ve onay politikası: ortamlar karışmaz, dört göz |
+| [0006](0006-ortamlar-ve-onay-politikasi.md) | Ortamlar ve onay politikası: ortamlar karışmaz, dört göz (ek: çok sıfatlı onay, demo onaylayıcı) |
+| [0007](0007-kimlik-ve-oturum.md) | Kimlik, oturum ve istek güvenliği: scrypt, kilit, sunucu tarafı oturum, üç katmanlı CSRF, demo hesabı |

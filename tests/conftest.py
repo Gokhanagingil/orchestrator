@@ -46,3 +46,11 @@ def orc_db(fresh_db: str) -> str:
     with psycopg.connect(fresh_db) as conn:
         migrate.apply(conn)
     return fresh_db
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hash(monkeypatch):
+    """Testlerde scrypt maliyeti düşük (üretimde 2^17)."""
+    from esm_orchestrator.security import passwords
+    monkeypatch.setattr(passwords, "COST_LOG2", 10)
+    monkeypatch.setattr(passwords, "_dummy", None)

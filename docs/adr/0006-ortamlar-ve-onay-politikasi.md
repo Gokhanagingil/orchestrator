@@ -39,3 +39,18 @@ okuması (ya da tersi) hem güvenlik hem veri koruma ihlalidir. Onay kuralları 
 - Bugün bütün uygulamaların sahibi aynı kişiyse dört göz için en az bir güvenlik onaylayıcısı tanımlanmalıdır; orkestratör
   bunu kurulum denetiminde ve panelde uyarı olarak gösterir.
 - Ortam ayrımı plan üretiminde ve ajan tarafında (ajan yalnız kendi ortamının işini alır) iki kez denetlenir.
+
+## Ek (06.12.2026): Bir kişi birden çok sıfatla onaylayabilir; demo onaylayıcı
+
+Proje sahibi dört göz denemeleri için tek bir demo onaylayıcı hesabı istedi (talep eden kendisi, onaylayan demo
+hesabı). İlk uygulamada üretim talebi iki **ayrı kişiden** onay istiyordu (üretici sahibi + güvenlik onaylayıcısı); bu
+fiilen "altı göz"dür ve tek onaylayıcıyla hiçbir üretim talebi tamamlanamazdı.
+
+Karar:
+
+- **Dört göz = talep eden onaylayamaz.** Bu kural değişmedi ve kapatılamaz.
+- Bir kişi, sahip olduğu her sıfatla (üretici sahibi, tüketici sahibi, güvenlik onaylayıcısı) tek kararda onay verebilir;
+  her sıfat ayrı onay kaydı olarak görünür. Bir kişi bir talepte tek karar verir (onay ya da ret).
+- Daha sıkı isteyen kurum için politika anahtarı: `distinct_approvers` (öntanımlı kapalı). Açıkken her sıfat ayrı bir
+  kişiden gelir. Politika talep anında donar; sonradan değişmesi açık talepleri etkilemez.
+- Demo onaylayıcı ve sınırları ADR-0007 madde 7'de.

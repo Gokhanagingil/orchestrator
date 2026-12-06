@@ -1,0 +1,228 @@
+"""Komut satırı: kurulum ve işletim (göç, kullanıcı, demo hesabı, katalog içe aktarma, denetim izi, hazırlık, sunucu).
+
+Parolalar ekrana yazılmaz: etkileşimli sorulur ya da ``--out`` ile yalnız sahibinin okuyabileceği dosyaya (0600) yazılır.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+
+DEMO_USERNAME = "demo.onayci"
+
+
+def _actor() -> str:
+    try:
+        return "cli:" + getpass.getuser()
+    except Exception:  # noqa: BLE001 - kullanıcı adı alınamazsa da işlem sürer
+        return "cli"
+
+
+def _settings() -> Any:
+    from .config import from_env
+    return from_env()
+
+
+def _connect() -> Any:
+    import psycopg
+    from psycopg.rows import dict_row
+    return psycopg.connect(_settings().database_url, row_factory=dict_row, application_name="esm-orchestrator-cli")
+
+
+def _write_secret(path: str, content: str) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    os.chmod(p, 0o600)
+
+
+def cmd_migrate(_args: argparse.Namespace) -> int:
+    from .store import migrate
+    with _connect() as conn:
+        done = migrate.apply(conn)
+    print("Uygulanan göçler: " + (", ".join(done) if done else "yok (şema güncel)"))
+    return 0
+
+
+def _read_password(args: argparse.Namespace) -> str | None:
+    if args.password_file:
+        return Path(args.password_file).read_text(encoding="utf-8").strip()
+    if args.generate:
+        return None
+    first = getpass.getpass("Parola: ")
+    if getpass.getpass("Parola (tekrar): ") != first:
+        raise SystemExit("Parolalar aynı değil.")
+    return first
+
+
+def cmd_user_create(args: argparse.Namespace) -> int:
+    from .services import identity
+    if args.generate and not args.out:
+        raise SystemExit("--generate ile --out DOSYA verin (parola ekrana yazılmaz).")
+    password = _read_password(args)
+    with _connect() as conn:
+        generated = identity.create_user(conn, _actor(), username=args.username, display_name=args.display_name,
+                                         email=args.email, roles=args.role or [], owns=args.owns or [], password=password,
+                                         must_change=not args.no_change_required)
+    if generated:
+        _write_secret(args.out, f"{args.username}\n{generated}\n")
+        print(f"{args.username} eklendi. Tek kullanımlık parola {args.out} dosyasında (0600); ilk girişte değiştirilir.")
+    else:
+        print(f"{args.username} eklendi.")
+    return 0
+
+
+def cmd_demo_account(args: argparse.Namespace) -> int:
+    """Dört göz denemeleri için demo onaylayıcı: güvenlik onaylayıcısı + bütün uygulamaların sahibi, demo işaretli."""
+    from .security import passwords
+    from .services import identity
+    password = passwords.generate()
+    with _connect() as conn:
+        apps = [r["key"] for r in conn.execute("SELECT key FROM orc.app ORDER BY key")]
+        exists = conn.execute("SELECT 1 FROM orc.user_account WHERE username = %s", (args.username,)).fetchone()
+        if exists:
+            identity.update_user(conn, _actor(), args.username, roles=["security_approver"], owns=apps, disabled=False)
+            identity.set_password(conn, _actor(), args.username, password)
+            verb = "güncellendi"
+        else:
+            identity.create_user(conn, _actor(), username=args.username, display_name="Demo Onaycı",
+                                 roles=["security_approver"], owns=apps, password=password, must_change=False,
+                                 is_demo=True)
+            verb = "eklendi"
+    _write_secret(args.out, f"{args.username}\n{password}\n")
+    print(f"Demo onaylayıcı {args.username} {verb}: güvenlik onaylayıcısı, sahibi olduğu uygulamalar: "
+          f"{', '.join(apps) or '(henüz uygulama yok)'}. Parola {args.out} dosyasında (0600).")
+    print("Üretim kipinde demo hesabı ancak ORC_ALLOW_DEMO=1 ile giriş yapabilir; panel bunu uyarı olarak gösterir.")
+    return 0
+
+
+def cmd_catalog_import(args: argparse.Namespace) -> int:
+    from .services import catalog
+    snap = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    with _connect() as conn:
+        inst = catalog.find_instance(conn, args.app, args.env)
+        if inst is None:
+            raise SystemExit(f"{args.app} · {args.env} için kayıtlı veritabanı yok.")
+        summary = catalog.ingest_snapshot(conn, _actor(), inst["id"], snap)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_audit_verify(_args: argparse.Namespace) -> int:
+    from . import audit
+    with _connect() as conn:
+        result = audit.verify(conn)
+    if result["ok"]:
+        print(f"Denetim izi sağlam: {result['count']} kayıt.")
+        return 0
+    print(f"Denetim izi KIRIK: {result['broken_at']} numaralı kayıtta zincir bozuluyor.", file=sys.stderr)
+    return 2
+
+
+def cmd_check(_args: argparse.Namespace) -> int:
+    """Hazırlık denetimi: ayarlar, veritabanı, göçler, kurulum uyarıları."""
+    from .services import identity
+    from .store import migrate
+    problems = 0
+    try:
+        s = _settings()
+        print(f"✓ Ayarlar okundu (kip: {s.mode}, adres: {s.public_url})")
+    except Exception as exc:  # noqa: BLE001
+        print(f"✗ Ayarlar: {exc}")
+        return 2
+    try:
+        with _connect() as conn:
+            st = migrate.status(conn)
+            if st["pending"]:
+                problems += 1
+                print(f"✗ Bekleyen göç: {', '.join(st['pending'])} (esm-orchestrator migrate)")
+            else:
+                print("✓ Veritabanı şeması güncel")
+                admins = conn.execute("SELECT count(*) AS n FROM orc.user_role WHERE role = 'admin'").fetchone()["n"]
+                if not admins:
+                    problems += 1
+                    print("✗ Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
+                for w in identity.warnings(conn, s.allow_demo):
+                    print(f"! {w}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
+        return 2
+    return 1 if problems else 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .api.app import create_app
+    app = create_app(_settings())
+    uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips=args.forwarded_allow_ips,
+                server_header=False, log_level="info")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="esm-orchestrator", description="ESM Orkestratör yönetim komutları")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate", help="veritabanı göçlerini uygula").set_defaults(fn=cmd_migrate)
+    sub.add_parser("check", help="hazırlık denetimi").set_defaults(fn=cmd_check)
+
+    u = sub.add_parser("user", help="kullanıcı işlemleri").add_subparsers(dest="ucmd", required=True)
+    uc = u.add_parser("create", help="kullanıcı ekle")
+    uc.add_argument("username")
+    uc.add_argument("--display-name", required=True)
+    uc.add_argument("--email")
+    uc.add_argument("--role", action="append", choices=["admin", "security_approver", "auditor", "viewer"])
+    uc.add_argument("--owns", action="append", help="sahibi olduğu uygulama anahtarı (tekrarlanabilir)")
+    uc.add_argument("--password-file", help="parolayı bu dosyadan oku")
+    uc.add_argument("--generate", action="store_true", help="tek kullanımlık parola üret (--out ile)")
+    uc.add_argument("--out", help="üretilen parolanın yazılacağı dosya (0600)")
+    uc.add_argument("--no-change-required", action="store_true", help="ilk girişte parola değiştirme zorunlu olmasın")
+    uc.set_defaults(fn=cmd_user_create)
+
+    d = sub.add_parser("demo-account", help="dört göz denemeleri için demo onaylayıcı hesabı")
+    d.add_argument("--username", default=DEMO_USERNAME)
+    d.add_argument("--out", required=True, help="parolanın yazılacağı dosya (0600)")
+    d.set_defaults(fn=cmd_demo_account)
+
+    c = sub.add_parser("catalog", help="katalog işlemleri").add_subparsers(dest="ccmd", required=True)
+    ci = c.add_parser("import", help="ajan katalogunu dosyadan içe aktar (ajan kurulmadan önce)")
+    ci.add_argument("--app", required=True)
+    ci.add_argument("--env", required=True)
+    ci.add_argument("--file", required=True)
+    ci.set_defaults(fn=cmd_catalog_import)
+
+    a = sub.add_parser("audit", help="denetim izi").add_subparsers(dest="acmd", required=True)
+    a.add_parser("verify", help="zinciri doğrula").set_defaults(fn=cmd_audit_verify)
+
+    s = sub.add_parser("serve", help="web sunucusunu başlat")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8095)
+    s.add_argument("--forwarded-allow-ips", default="127.0.0.1", help="X-Forwarded-For'a güvenilecek ters vekil adresleri")
+    s.set_defaults(fn=cmd_serve)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args)
+    except Exception as exc:  # noqa: BLE001 - kullanıcıya iz değil ileti göster
+        from .config import ConfigError
+        from .services.errors import ServiceError
+        if isinstance(exc, ServiceError | ConfigError):
+            print(f"Hata: {getattr(exc, 'message', exc)}", file=sys.stderr)
+            return 2
+        raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
