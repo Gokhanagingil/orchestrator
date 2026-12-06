@@ -1,7 +1,7 @@
 # Güvenlik ve tehdit modeli
 
 Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde güncellenir (CLAUDE.md). Son güncelleme:
-06.12.2026 (Adım 5–6: arayüz, öneri, sağlık ve katılım uçları).
+06.12.2026 (Adım 7–9: ajan HTTP katmanı, kurulum paketi ve tedarik zinciri).
 
 ## Korunan varlıklar
 
@@ -44,6 +44,7 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | İş verisinin orkestratöre ulaşması | Katalog yalnız şema meta verisi; eşleme seçenekleri gönderilmez | `test_snapshot_sends_metadata_only` |
 | Ajanın gereğinden yetkili olması | Kurulum betikleri: tüketicide süper kullanıcı değil, üreticide yalnız `CREATEROLE` + şemada yetki verme hakkı; `esm-agent check` süper kullanıcıyı uyarır | `test_bootstrap_sql_is_least_privilege`, uçtan uca testler bu betiklerle |
 | Ajan yerel durumunun okunması | SQLite dosyası 0600, dizin 0700; sır dosyaları başkalarınca okunabiliyorsa ajan açılmaz | `test_config_rejects_readable_secret_plain_http_and_bad_roles` |
+| Ajanın orkestratör yerine başka yere konuşması (yönlendirme, `file:`, düz HTTP) | Ajan HTTP katmanı yalnız `https` (yerel deneme dışında); yönlendirme izlenmez; yol `/` ile başlamalı, `//` ve `\\` reddedilir; 3xx hata sayılır | `test_http_transport_rejects_plain_http_file_scheme_bad_paths_and_redirects`, `test_config_rejects_readable_secret_plain_http_and_bad_roles`, bandit (B310 kapandı) |
 | Kesmenin gecikmesi | Üretici aşaması yetkiyi kaldırır: açık FDW bağlantısı bir sonraki sorguda okuyamaz | `test_generic_producer_full_lifecycle` |
 
 ## Tehditler ve önlemler (arayüz, öneri ve katılım uçları, ADR-0009)
@@ -59,6 +60,21 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Eski görüntüyle yanlış alarm ya da gözden kaçan kırılma | Sapma yalnız bağlantının son değişikliğinden sonraki görüntüyle; sözleşme kırılması görüntüden bağımsız | `test_generic_producer_full_lifecycle`, `test_new_and_removed_columns_drive_suggestions_and_impact` |
 | Oturumsuz arayüz | Bütün `/api` uçları oturum ister; ilk açılışta oturum yoksa yalnız giriş ekranı | `test_browser_smoke` |
 
+## Tehditler ve önlemler (dağıtım ve tedarik zinciri, ADR-0010)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Bağımlılık ya da taban imajın değiştirilmesi | Bütün Python bağımlılıkları hash ile kilitli (çalışma, geliştirme, derleme, güvenlik araçları); derleme yalıtımı kapalı; taban imajlar ve GitHub eylemleri özetle sabit; gitleaks Go modül sağlama toplamıyla | `test_requirements_are_fully_hashed`, `test_dockerfile_is_pinned_hashed_and_non_root` |
+| Bilinen açıklı bağımlılık | pip-audit (çalışma + derleme bağımlılıkları) her CI koşusunda | CI `security` işi |
+| Depoya sır girmesi | gitleaks bütün geçmişte (dar izin listesi: yalnız `Ed25519PrivateKey` tip adları); `.gitignore`/`.dockerignore` sır dosyalarını dışlar; ayar örneklerinde sır yok | CI `security` işi, `test_compose_services_are_hardened_and_secretless` |
+| İmajda ya da derleme katmanında sır | İmajda sır yok; kurum CA'sı BuildKit sırrı (katmana girmez); sırlar çalışırken dosya | `test_dockerfile_is_pinned_hashed_and_non_root` |
+| Konteynerden kaçış ya da yetki yükseltme | Root olmayan kullanıcı (10001), salt okunur kök, `cap_drop: ALL`, `no-new-privileges`; PostgreSQL'e yalnız giriş betiğinin gerektirdiği yetkiler | `test_compose_services_are_hardened_and_secretless`; CI `image` işi |
+| Orkestratörün veritabanında gereğinden fazla yetki | Orkestratör rolü süper kullanıcı değil, yalnız kendi veritabanının sahibi; `check` uyarır | elle doğrulandı (compose), `test_db_init_creates_non_superuser_without_secret_in_argv` |
+| Sırların konteynerler arasında okunması | Compose sır dosyaları 0600 ve kullanan konteynerin kullanıcısına ait: orkestratör, veritabanı süper kullanıcısının parolasını okuyamaz | elle doğrulandı ("Permission denied") |
+| İmza anahtarının sızması | Üretim kipinde 0600 değilse sunucu açılmaz; `check` parmak izini gösterir; yedek sır gibi saklanır | `test_signing_key_permissions_enforced_in_production` |
+| Sahte istemci adresiyle giriş sınırının aşılması | `X-Forwarded-*` yalnız güvenilen vekilden; vekil `X-Forwarded-For`'u ezer (KURULUM.md örneği) | elle doğrulandı (compose) |
+| Ajan sunucusunda yanal hareket | systemd: ayrı kullanıcı, `ProtectSystem=strict`, yetki kümesi boş, sistem çağrısı ve ağ ailesi süzgeci, yalnız durum dizini yazılabilir | `test_systemd_units_are_sandboxed` |
+
 ## Bilinen sınırlar (YOL_HARITASI'nda)
 
 - Kurumsal kimlik sağlayıcısı (OIDC) ve çok etkenli doğrulama henüz yok; yerel hesaplar.
@@ -67,3 +83,5 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 - Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
   Güvenlik onayına bağlanması önerilir.
 - Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS ile ajan kimliği yol haritasında.
+- İmaj imzası (cosign) ve SBOM yayımı yok. İmza anahtarı yenilemesi kesintisiz değil (bütün ajanlara yeni açık anahtar).
+- Sızmış parola denetimi (ASVS 2.1.7) yok; OIDC ile yerel hesaplar acil durum hesabına inecek.

@@ -1,0 +1,480 @@
+# Kurulum ve işletim
+
+Bu belge ESM Orkestratör'ün kurulumunu, bir uygulamanın (Evren, GRC, ITSM …) ekosisteme katılmasını ve günlük işletimi
+anlatır. Her adımda **kimin işi** olduğu yazılıdır. Hedef: veritabanı yöneticisi (DBA) yalnız bir kez, kısa bir betik
+çalıştırır; sonrası panel ve ajanlarla yürür.
+
+| Kim | Ne yapar | Ne zaman |
+| --- | --- | --- |
+| Platform yöneticisi | Orkestratörü kurar, ilk hesapları açar, uygulamaları ekler | Bir kez; güncellemelerde |
+| Uygulama ekibi | Kendi sunucusuna ajanı kurar, paylaşım şemasını (görünümleri) yazar | Uygulama ortamı başına bir kez |
+| DBA | Ajan rolünü ve `postgres_fdw`'yi kuran betiği çalıştırır, `pg_hba` satırını ekler | Veritabanı başına bir kez |
+| Ağ ve güvenlik | Güvenlik duvarı kuralları; güvenlik onaylayıcısı hesabı | Bir kez |
+| Bağlantı isteyen | Panelde sihirbazla talep açar; onaylar gelince ajanlar uygular | Her bağlantıda |
+
+İçindekiler: [1. Gereksinimler](#1-gereksinimler) · [2. Orkestratör: hızlı kurulum](#2-orkestratör-hızlı-kurulum-compose) ·
+[3. Orkestratör: kurumsal kurulum](#3-orkestratör-kurumsal-kurulum) · [4. Uygulamayı ekleme](#4-uygulamayı-ekleme-katılım) ·
+[5. DBA'nın tek seferlik işi](#5-dbanın-tek-seferlik-işi) · [6. Ajan](#6-ajan) · [7. Ağ](#7-ağ-ve-güvenlik-duvarı) ·
+[8. Bağlantıların sırası](#8-bağlantıların-sırası-grc--evren-itsm--evren-itsm--grc) · [9. Günlük işletim](#9-günlük-işletim) ·
+[10. Sorun giderme](#10-sorun-giderme) · [11. Yerel deneme](#11-yerel-deneme-geliştirici)
+
+---
+
+## 1. Gereksinimler
+
+- **Orkestratör**: Linux sunucu ya da sanal makine (2 vCPU, 2 GB bellek yeter). Ya Docker Engine 24+ ve Compose v2,
+  ya da Python 3.12. Kendi PostgreSQL veritabanı (16 önerilir; compose kurulumunda gelir).
+- **HTTPS**: orkestratörün önünde TLS sonlandıran ters vekil (nginx, kurum yük dengeleyicisi). Üretim kipinde
+  `ORC_PUBLIC_URL` `https://` olmak zorundadır; oturum çerezi yalnız TLS üzerinden gider.
+- **Her uygulama veritabanı**: PostgreSQL 13+ (16 önerilir; uçtan uca testler 16'da), `postgres_fdw` eklentisi
+  (PostgreSQL paketinde gelir), uygulama rolü **süper kullanıcı olmamalı** (GRC için G-F2).
+- **Ajan sunucusu**: uygulama veritabanına ve orkestratöre ulaşabilen bir makine (çoğunlukla uygulama sunucusunun
+  kendisi), Python 3.12 ya da Docker.
+
+Bilinen sınır: kurulum paketi bu ortamda gerçek Docker ve PostgreSQL 16 ile denendi (`docker compose up --wait`, hazırlık
+denetimi, yeniden açılış). Gerçek Evren ve GRC sunucularında henüz kurulmadı; önce test ortamında deneyin.
+
+---
+
+## 2. Orkestratör: hızlı kurulum (compose)
+
+Pilot ya da küçük kurulum için. Orkestratör, kendi PostgreSQL'i ve sırlar tek makinede durur. Kim: platform yöneticisi.
+
+```bash
+git clone https://github.com/Gokhanagingil/orchestrator.git && cd orchestrator/deploy
+```
+
+```bash
+cp ornek.env .env
+```
+
+`.env` dosyasında `ORC_PUBLIC_URL`'yi orkestratörün kullanıcıların açacağı adresiyle değiştirin
+(ör. `https://orkestrator.kurum.example`). Bu dosyada sır yoktur.
+
+```bash
+docker compose up -d --build --wait
+```
+
+İlk açılışta sırasıyla şunlar olur:
+
+1. `secrets`: veritabanı parolalarını ve orkestratörün bağlantı adresini üretir. Bu yalnız eksikse olur; değerler
+   yazdırılmaz. Dosyalar `esm-secrets` biriminde, 0600 izinlidir ve yalnız kullanan konteynerin kullanıcısına aittir.
+2. `db`: PostgreSQL 16 açılır. İlk açılışta **süper kullanıcı olmayan** `orc` rolü ve `orc` veritabanı oluşur.
+   Veritabanı yalnız iç ağdadır, dışarıya port açılmaz.
+3. `prepare`: plan imza anahtarını üretir (varsa dokunmaz) ve veritabanı göçlerini uygular.
+4. `orchestrator`: yalnız `127.0.0.1:8095`'te dinler. Kök dosya sistemi salt okunur, Linux yetkileri kapalıdır.
+
+**Ters vekil (HTTPS).** Örnek nginx ayarı:
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name orkestrator.kurum.example;
+    ssl_certificate     /etc/ssl/kurum/orkestrator.crt;
+    ssl_certificate_key /etc/ssl/kurum/orkestrator.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 1m;
+    location / {
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;     # eklemez, ezer: istemci sahte adres gönderemez
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+server { listen 80; server_name orkestrator.kurum.example; return 301 https://$host$request_uri; }
+```
+
+Orkestratör `X-Forwarded-*` başlıklarına yalnız `ORC_TRUSTED_PROXY` adresinden gelince güvenir. Compose'ta bu adres,
+`frontend` ağının geçidi `172.30.0.1`'dir. Giriş denemesi sınırı istemci adresine göre işler; bu yüzden vekil
+`X-Forwarded-For`'u **ezmelidir**.
+
+**İlk hesaplar.**
+
+```bash
+docker compose run --rm --no-deps orchestrator user create yonetici --display-name "Platform Yöneticisi" --role admin
+```
+
+```bash
+docker compose run --rm --no-deps orchestrator user create guvenlik --display-name "Güvenlik Onaylayıcısı" --role security_approver
+```
+
+Parola ekranda sorulur ve hiçbir yere yazdırılmaz. Dört göz kuralı gereği talep eden kendi talebini onaylayamaz. Bu
+yüzden en az iki kişi gerekir: biri yönetici ya da uygulama sahibi, öteki güvenlik onaylayıcısı. Yalnız deneme için demo
+onaylayıcı açılabilir:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 demo && docker compose run --rm --no-deps -v "$PWD/demo:/out" orchestrator demo-account --out /out/demo.txt
+```
+
+Parola `demo/demo.txt` dosyasındadır (0600, sahibi konteyner kullanıcısı). Okuduktan sonra silin:
+`sudo cat demo/demo.txt && sudo rm -r demo`.
+
+Bu komut `demo.onayci` hesabını açar: güvenlik onaylayıcısıdır, o an kayıtlı bütün uygulamaların sahibidir ve demo olarak
+işaretlidir. Uygulamaları ekledikten sonra çalıştırın; yeniden çalıştırmak sahipliği günceller ve yeni parola üretir.
+Üretim kipinde `.env`'e `ORC_ALLOW_DEMO=1` yazılmadıkça bu hesap giriş yapamaz. Panel ve hazırlık denetimi açık demo
+hesabını uyarı olarak gösterir.
+
+**Hazırlık denetimi.**
+
+```bash
+docker compose run --rm --no-deps orchestrator check
+```
+
+Çıkış kodu 0 ise hazırdır, 1 ise eksik vardır (✗ satırları), 2 ise orkestratör açılamaz. Denetlenenler: ayarlar, imza
+anahtarı ve izinleri, veritabanı bağlantısının TLS'i, veritabanı rolünün süper kullanıcı olup olmadığı, göçler,
+yönetici, güvenlik onaylayıcısı, denetim zinciri ve demo hesabı. Compose'ta "sertifika doğrulanmıyor" uyarısı beklenir:
+veritabanı aynı makinededir ve yalnız iç ağdadır.
+
+Tarayıcıda `ORC_PUBLIC_URL`'yi açın ve yönetici hesabıyla girin. İlk girişte parolayı değiştirmeniz istenir.
+
+**Kurumsal TLS denetimli vekil arkasında derleme.** Kurum CA'sı imaja girmeden, BuildKit sırrı olarak verilir:
+
+```bash
+docker build -f Dockerfile --secret id=ca,src=/yol/kurum-ca.pem -t esm-orchestrator:0.1.0 ..
+```
+
+Ardından `docker compose up -d --no-build --wait` çalıştırın.
+
+---
+
+## 3. Orkestratör: kurumsal kurulum
+
+Kurumun PostgreSQL kümesi, sır kasası ve izleme altyapısı varsa bu yol izlenir. Orkestratör tek bir süreçtir. Docker
+imajıyla (`deploy/Dockerfile`) ya da Docker'sız, systemd ile (`deploy/esm-orchestrator.service`) çalışır.
+
+**Veritabanı (DBA, bir kez).** Süper kullanıcı gerekmez; rol yalnız kendi veritabanının sahibidir:
+
+```sql
+CREATE ROLE orc LOGIN;                 -- parola: \password orc
+CREATE DATABASE orc OWNER orc;
+REVOKE ALL ON DATABASE orc FROM PUBLIC;
+```
+
+**Sırlar dosyadan okunur.** Ortam değişkeninden doğrudan okuma yalnız geliştirme kipindedir.
+
+| Dosya | İçerik | İzin |
+| --- | --- | --- |
+| `ORC_DATABASE_URL_FILE` | `postgresql://orc:<parola>@db.kurum.example:5432/orc?sslmode=verify-full&sslrootcert=/etc/esm-orchestrator/kurum-ca.pem` | 0600, sahibi `esm` |
+| `ORC_SIGNING_KEY_FILE` | `esm-orchestrator keygen --out …` çıktısı (Ed25519) | 0600, sahibi `esm` |
+
+Sır kasası (Vault Agent, CyberArk, Kubernetes Secret) bu dosyaları yazabilir. İzinler gevşekse (grup ya da herkes
+okuyabiliyorsa) orkestratör üretim kipinde açılmaz.
+
+**Ayarlar** (`/etc/esm-orchestrator/orchestrator.env`; sır içermez):
+
+| Değişken | Öntanımlı | Açıklama |
+| --- | --- | --- |
+| `ORC_MODE` | `production` | `development` yalnız yerel deneme |
+| `ORC_PUBLIC_URL` | — | Kullanıcıların ve ajanların açtığı `https://` adresi |
+| `ORC_DATABASE_URL_FILE` | — | Bağlantı adresi dosyası |
+| `ORC_SIGNING_KEY_FILE` | — | Plan imza anahtarı; yoksa planlar imzalanmaz, ajanlar uygulamaz |
+| `ORC_SESSION_IDLE_MINUTES` | 30 | Boşta oturum süresi (5–480) |
+| `ORC_SESSION_MAX_HOURS` | 12 | En uzun oturum (1–24) |
+| `ORC_LOCKOUT_THRESHOLD` / `ORC_LOCKOUT_MINUTES` | 5 / 15 | Art arda hatalı giriş kilidi |
+| `ORC_ALLOW_DEMO` | 0 (üretim) | Demo hesaplarının girişi |
+
+**Docker'sız kurulum** (RHEL, Ubuntu; Python 3.12):
+
+```bash
+sudo useradd --system --home-dir /var/lib/esm --shell /usr/sbin/nologin esm
+```
+
+```bash
+sudo python3.12 -m venv /opt/esm-orchestrator && sudo /opt/esm-orchestrator/bin/pip install --require-hashes -r requirements/app.txt
+```
+
+```bash
+sudo /opt/esm-orchestrator/bin/pip install --no-deps dist/esm_orchestrator-0.1.0-py3-none-any.whl
+```
+
+Tekerlek (`dist/*.whl`) şu komutla üretilir:
+
+```bash
+docker build -f deploy/Dockerfile --target wheel --output type=local,dest=dist .
+```
+
+Docker yoksa `pip wheel --no-deps --no-build-isolation .` kullanılır; derleme ortamına önce
+`requirements/build.txt` kurulur.
+
+```bash
+sudo install -m 0644 deploy/esm-orchestrator.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now esm-orchestrator
+```
+
+Birim her açılışta önce göçleri uygular. Göç çalıştırıcısı danışma kilidi kullanır; iki örnek aynı anda açılsa da
+güvenlidir. Hazırlık denetimi:
+
+```bash
+sudo systemd-run --pty --wait --collect -p User=esm -p EnvironmentFile=/etc/esm-orchestrator/orchestrator.env /opt/esm-orchestrator/bin/esm-orchestrator check
+```
+
+**Birden çok örnek.** Panel durumsuzdur, oturumlar veritabanındadır; iki örnek yük dengeleyici arkasında çalışabilir.
+Sınır: giriş denemesi sayacı süreç içindedir, örnek başına sayılır (yol haritasında).
+
+---
+
+## 4. Uygulamayı ekleme (katılım)
+
+Kim: platform yöneticisi ve uygulama ekibi.
+
+1. **Katılım analizi.** Panel → **Katılım** → **Analiz et**. Uygulama sahibi rolünü (tüketici, üretici), PostgreSQL
+   sürümünü, uygulama rolünün süper kullanıcı olup olmadığını, okuyucu rolleri, paylaşım şemalarını, ağı ve TLS
+   durumunu yanıtlar. Çıktıda şunlar bulunur:
+   - her madde için "kimin işi" ve "ne yapılmalı",
+   - hazırlık yüzdesi ve engeller,
+   - **Ben olsam** önerileri,
+   - tüketici ve üretici kurulum betikleri, ajan ayarı, `pg_hba` satırı ve güvenlik duvarı kuralları.
+
+   **Analiz et ve kaydet** ile uygulama kayıt altına alınır.
+2. **Ortam örnekleri.** Panel → **Uygulamalar** → uygulama → **Veritabanı bilgisini gir**, her ortam için ayrı (test,
+   üretim …): sunucu, port, veritabanı adı, `sslmode` (`verify-full` önerilir). Bu bilgi tüketicilerin FDW sunucusu için
+   kullanılır. Orkestratör bu veritabanına **bağlanmaz**.
+3. **Ajan kaydı.** Aynı ekranda **Ajan kaydet**. Belirteç (`esm_agt_…`) **yalnız bir kez** gösterilir. Aynı ekranda
+   orkestratörün açık anahtarı ve parmak izi de vardır. Üçünü ajan sunucusuna taşıyın (bölüm 6). Yeniden kayıt eski
+   belirteci iptal eder.
+4. Ajan ilk kataloğunu gönderdiğinde katılım analizi gerçek durumla güncellenir: sürüm, ajan rolü, eklenti, paylaşım
+   şeması, açıklaması olmayan ve kişisel olabilecek sütunlar.
+
+---
+
+## 5. DBA'nın tek seferlik işi
+
+Kim: DBA, veritabanı başına bir kez. Betikleri katılım analizi üretir. Aynısı komut satırından da alınabilir. Betiklerde
+**sır yoktur**: parola `\password` ile yerinde verilir ve yalnız ajan sunucusundaki 0600 dosyaya yazılır.
+
+**Tüketici veritabanı** (başka uygulamanın verisini okuyacak olan; ör. GRC, ITSM):
+
+```bash
+esm-agent bootstrap-sql consumer --database itsm --reader-role itsm_app
+```
+
+Bu betik şunları kurar:
+
+- `postgres_fdw` eklentisi,
+- süper kullanıcı olmayan `esm_agent` rolü,
+- sarmalayıcıda `USAGE` ve veritabanında `CREATE`,
+- okuyucu role yalnız yoklama için `SET` hakkı (`INHERIT FALSE`).
+
+**Üretici veritabanı** (verisini paylaşan; ör. Evren, GRC `grc_share_v1` ile):
+
+```bash
+esm-agent bootstrap-sql producer --database grc --share-schema grc_share_v1
+```
+
+Bu betik şunları kurar:
+
+- `esm_agent` rolü yalnız `CREATEROLE` ile,
+- `esm_share_login` giriş grubu,
+- paylaşım şemasında `USAGE` ve `SELECT … WITH GRANT OPTION`,
+- varsayılan yetki.
+
+Ajan yalnız kendi açtığı giriş rollerini yönetir ve yalnız paylaşım şemasında yetki verebilir. Ham tablolara erişemez.
+
+**`pg_hba.conf`** (üretici). Tek satır yeter; yeni tüketici eklendiğinde değişmez:
+
+```text
+hostssl grc +esm_share_login 10.20.0.0/24 scram-sha-256
+```
+
+**Evren.** Evren'in üretici tarafını kendi aracı (`share-consumers`) yönetir. Ajan, Evren bağdaştırıcısıyla bu aracı
+çalıştırır ve yalnız kendi dosyasını yazar. Gereken Evren düzenlemeleri: E-F1, E-F4, E-F7, E-F8
+([DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md)).
+
+**GRC.** Uygulama rolünün süper kullanıcı olmaktan çıkarılması (G-F2), tüketici betiği (G-F3), ajanın kurulumu (G-F4).
+Üretici olacaksa `grc_share_v1` görünümleri (G-F6) ve üretici betiği (G-F7). Önerilen `grc_share_v1` sütunları
+`src/esm_orchestrator/tools/contracts.py` dosyasındadır: vergi kimliği ve iletişim bilgisi yoktur.
+
+---
+
+## 6. Ajan
+
+Kim: uygulama ekibi. Her uygulama ortamında (ör. `grc-test`, `grc-uretim`) bir ajan çalışır. Ajan **yalnız dışarı**
+bağlanır: orkestratöre HTTPS ile, kendi veritabanına PostgreSQL ile. Dinlediği port yoktur.
+
+```bash
+sudo useradd --system --home-dir /var/lib/esm-agent --shell /usr/sbin/nologin esm-agent
+```
+
+```bash
+sudo python3.12 -m venv /opt/esm-agent && sudo /opt/esm-agent/bin/pip install --require-hashes -r requirements/app.txt
+```
+
+```bash
+sudo /opt/esm-agent/bin/pip install --no-deps dist/esm_orchestrator-0.1.0-py3-none-any.whl
+```
+
+```bash
+sudo install -d -o root -g esm-agent -m 0750 /etc/esm-agent/grc-test
+```
+
+Bu dizine dört dosya konur. Sır dosyalarının sahibi `esm-agent`, izni 0600'dür; izin gevşekse ajan açılmaz.
+
+| Dosya | İçerik |
+| --- | --- |
+| `agent.yaml` | `deploy/agent/agent.ornek.yaml`'dan uyarlanır (ya da katılım analizinin "Ajan ayarı") |
+| `token` | Panelde bir kez gösterilen belirteç |
+| `orchestrator.pub` | Paneldeki açık anahtar; parmak izi `esm-orchestrator check` çıktısıyla aynı olmalı |
+| `database-url` | `postgresql://esm_agent:<parola>@<sunucu>:5432/<veritabanı>?sslmode=verify-full` |
+
+```bash
+sudo -u esm-agent /opt/esm-agent/bin/esm-agent check --config /etc/esm-agent/grc-test/agent.yaml
+```
+
+Hazırlık denetimi şunlara bakar:
+
+- ayar ve izinler,
+- veritabanı bağlantısı,
+- ajan rolünün süper kullanıcı olup olmadığı,
+- FDW ve `CREATE` yetkisi (tüketici), `CREATEROLE` (üretici),
+- orkestratöre kayıt.
+
+```bash
+sudo install -m 0644 deploy/agent/esm-agent@.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now esm-agent@grc-test
+```
+
+systemd birimi ajanı kısıtlar: yetkisiz kullanıcı, salt okunur sistem, yalnız durum dizini yazılabilir, ağ aileleri ve
+sistem çağrıları sınırlı. Ajan katalogu (yalnız şema meta verisi) her 15 dakikada ve her başarılı işten hemen sonra
+gönderir. Sağlık yoklaması da aynı sıklıktadır. Panelde **Ajanlar** ekranı son görülme zamanını gösterir.
+
+**Docker ile ajan** (genel bağdaştırıcı; Evren bağdaştırıcısı Evren aracına eriştiği için sunucuda önerilir):
+
+```bash
+docker run -d --name esm-agent-grc-test --restart unless-stopped --read-only --cap-drop ALL --security-opt no-new-privileges:true -v /etc/esm-agent/grc-test:/etc/esm-agent/grc-test:ro -v esm-agent-grc-test:/var/lib/esm/agent --entrypoint esm-agent esm-orchestrator:0.1.0 run --config /etc/esm-agent/grc-test/agent.yaml
+```
+
+Bu durumda ayarda `state_dir: /var/lib/esm/agent` yazılır (imajdaki 0700 dizin, birim ilk bağlandığında sahipliğini
+alır). Sır dosyalarının sahibi 10001 olmalıdır.
+
+---
+
+## 7. Ağ ve güvenlik duvarı
+
+| Kaynak | Hedef | Port | Not |
+| --- | --- | --- | --- |
+| Kullanıcı tarayıcıları | Ters vekil | 443/TLS | Panel |
+| Her ajan | Ters vekil | 443/TLS | Ajan API'si (`/agent/v1`); ajan çeker, orkestratör ajana bağlanmaz |
+| Orkestratör | Kendi PostgreSQL'i | 5432/TLS | Uygulama veritabanlarına **bağlantı yok** |
+| Ajan | Kendi uygulama veritabanı | 5432 | Çoğunlukla aynı makine ya da aynı ağ |
+| Tüketici **veritabanı sunucusu** | Üretici veritabanı | 5432/TLS | FDW bağlantısını veritabanı sunucusu açar (uygulama sunucusu değil) |
+
+Üretici tarafında `pg_hba` yalnız tüketici veritabanı sunucularının ağına `hostssl … scram-sha-256` izni verir. GRC'nin
+compose kurulumunda bunun için isteğe bağlı FDW ağı gerekir (G-F1). Evren için E-F5 geçerlidir.
+
+---
+
+## 8. Bağlantıların sırası (GRC ← Evren, ITSM ← Evren, ITSM ← GRC)
+
+Kim: bağlantıyı isteyen uygulama sahibi, sonra onaylayıcılar.
+
+1. **Yeni bağlantı** sihirbazı:
+   1. tüketici ve ortam,
+   2. üretici sözleşmesi (ör. Evren `share_v1`),
+   3. görünümler ve **sütunlar**,
+   4. amaç; kişisel veri varsa zorunlu,
+   5. özet.
+
+   Özette sade Türkçe açıklama, ajanların çalıştıracağı SQL'in önizlemesi ve gerekecek onaylar görünür.
+2. **Talebi gönder.** Onay kutusunda ilgili kişiler görür. Gerekenler: üretici sahibi; kişisel veri ya da üretim varsa
+   güvenlik onaylayıcısı. Talep eden onaylayamaz.
+3. Onaylar tamamlanınca iş sırası işler:
+   1. üretici ajanı giriş rolünü açar ve yalnız seçilen sütunlara yetki verir,
+   2. tüketici ajanı parolayı **kendisi** üretir, FDW sunucusunu, kullanıcı eşlemesini ve yalnız seçilen sütunlarla
+      yabancı tabloları açar,
+   3. okuyucu role `SELECT` verir.
+
+   Parola orkestratörden geçmez; orkestratöre yalnız SCRAM doğrulayıcısı gider.
+4. **Bağlantılar** → bağlantı: sağlık (yoklama), sapma ve geçmiş. Değişiklik (sütun ekle/çıkar), kimlik yenileme ve
+   kesme de buradan, yine dört gözlü talep olarak yapılır.
+
+Önerilen ilk sıra: **test ortamlarında** GRC ← Evren (`evren.ci`, `evren.ci_support`; G-F5). ITSM geldiğinde
+ITSM ← Evren (`ci`, `ci_relation`) ve ITSM ← GRC (risk, kontrol). Üretim, test bir hafta sorunsuz çalıştıktan sonra.
+
+---
+
+## 9. Günlük işletim
+
+**Güncelleme.**
+
+```bash
+git pull && cd deploy && docker compose up -d --build --wait
+```
+
+`prepare` göçleri uygular. Ardından `docker compose run --rm --no-deps orchestrator check` çalıştırın. Ajanlar ayrı
+güncellenir. Ajan ile orkestratör aynı sürümde tutulmalıdır (işlem sözlüğü ortaktır).
+
+**Yedekleme.** Üç şey yedeklenir:
+
+| Ne | Nasıl | Not |
+| --- | --- | --- |
+| Orkestratör veritabanı | `docker compose exec -T -u postgres db pg_dump -Fc orc > orc-$(date +%F).dump` | Denetim izi, talepler, katalog; iş verisi yok |
+| İmza anahtarı | `esm-keys` birimi ya da `ORC_SIGNING_KEY_FILE` | Kaybolursa yeni anahtar üretilir ve **bütün ajanlara** yeni açık anahtar dağıtılır |
+| Sırlar (compose) | `esm-secrets` birimi | Kaybolursa veritabanı parolası `ALTER ROLE` ile yenilenir |
+
+Yedek dosyaları da sır gibi saklanır (`umask 077`). Geri yüklemeden sonra denetim zinciri doğrulanır:
+
+```bash
+docker compose run --rm --no-deps orchestrator audit verify
+```
+
+**İmza anahtarının yenilenmesi** şu sırayla yapılır:
+
+1. `keygen --force`,
+2. yeni `.pub` dosyası bütün ajanlara dağıtılır,
+3. ajanlar yeniden başlatılır.
+
+Yenileme sırasında verilen işlerin imzası 15 dakika içinde geçersiz olur ve yeniden denenir. İki anahtarla kesintisiz
+geçiş yol haritasındadır.
+
+**Ajan belirteci** sızdıysa panelden **Ajanı yeniden kaydet** yapılır: eski belirteç o anda geçersiz olur.
+
+**İzleme.** `GET /api/health` (veritabanı dahil) yük dengeleyici ve izleme sistemi içindir. Panelde **Genel bakış**
+sorunlu bağlantıları ve kritik önerileri, **Ajanlar** ekranı son görülme zamanını gösterir. Günlüklerde parola, belirteç
+ve bağlantı adresi yoktur.
+
+---
+
+## 10. Sorun giderme
+
+| Belirti | Neden | Çözüm |
+| --- | --- | --- |
+| `… başkalarınca okunabiliyor; chmod 600` | Sır dosyası grup ya da herkesçe okunabiliyor | `chmod 600` ve sahibini düzeltin |
+| `Üretim kipinde ORC_PUBLIC_URL https:// ile başlamalı` | Adres `http://` | Ters vekil kurun, adresi `https://` yapın |
+| `check`: "İmza anahtarı yok" | `ORC_SIGNING_KEY_FILE` verilmemiş | `esm-orchestrator keygen --out …` ve değişkeni ayarlayın |
+| Ajan: `orchestrator.url https:// ile başlamalı` | Ajan ayarında `http://` | Yalnız `127.0.0.1` ya da `localhost` için `http` kabul edilir |
+| Ajan: "imza doğrulanamadı" | Ajandaki `orchestrator.pub` başka anahtara ait | Paneldeki açık anahtarı ve parmak izini yeniden alın |
+| FDW: `permission denied for schema share_v1` | Evren'in açtığı rol okuyucu grubunun yetkisini almıyor | E-F8 (Evren) |
+| FDW: `password is required` | Kullanıcı eşlemesinde parola yok ya da süper kullanıcı olmayan rol için sertifikalı eşleme | Kimlik yenileme talebi; sertifikalı eşleme süper kullanıcı ister (ADR-0003) |
+| Bağlantı "sağlıksız", sapma: "sütun yetkisi yok" | Üreticide yetki elle değiştirilmiş | Öneri ekranındaki eylemle ya da kimlik yenileme ve değişiklik talebiyle onarın |
+| Sapma: "sapma denetimi bir sonraki katalogda" | Bağlantı değişti, tüketici kataloğu henüz gelmedi | Bekleyin (en geç 15 dk) ya da ajanda `esm-agent once --config …` |
+| Giriş: "Giriş başarısız." ve sonra kilit | 5 hatalı deneme (15 dk kilit) | Bekleyin ya da yönetici parolayı sıfırlasın |
+
+---
+
+## 11. Yerel deneme (geliştirici)
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt
+```
+
+```bash
+.venv/bin/pip install --no-deps --no-build-isolation -e .
+```
+
+```bash
+ORC_DEV_PG=postgresql://postgres:<parola>@127.0.0.1:5432/postgres .venv/bin/python -m esm_orchestrator.tools.dev
+```
+
+Geliştirme sunucusu `http://127.0.0.1:8095`'te açılır. Tohum verileri şunlardır:
+
+- Evren'in gerçek `share_v1` sözleşmesi,
+- önerilen `grc_share_v1`,
+- ITSM,
+- `yonetici` ve `demo.onayci` hesapları; parolaları `.dev/` altında 0600 dosyalarda.
+
+Testler:
+
+```bash
+ORC_TEST_PG=postgresql://postgres:<parola>@127.0.0.1:5432/postgres .venv/bin/python -m pytest
+```
+
+Bu komut gerçek `postgres_fdw` ile uçtan uca testleri ve Node ile Playwright varsa tarayıcı testini de çalıştırır.

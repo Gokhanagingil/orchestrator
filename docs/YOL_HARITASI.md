@@ -1,0 +1,133 @@
+# Yol haritası
+
+Son güncelleme: 06.12.2026, ilk çalışma oturumunun sonu. Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
+öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
+
+Her maddede "bu hangi uygulamanın işi?" sorusu yanıtlanır (ADR-0001 kapsam süzgeci). Orkestratörün işi olmayan madde
+sahibine yazılır.
+
+## 1. Nerede duruyoruz
+
+| Alan | Durum | Kanıt | Eksik |
+| --- | --- | --- | --- |
+| Katalog, sözleşme, sütun düzeyinde abonelik, plan, SQL üretimi | Tamam | Birim + PostgreSQL 16 testleri | — |
+| Dört göz, kimlik, oturum, denetim izi | Tamam (yerel hesaplar) | API testleri; zincir doğrulama | OIDC, çok etkenli doğrulama |
+| Ajan ve gerçek `postgres_fdw` (kurulum, değişiklik, kimlik yenileme, kesme) | Tamam (sentetik üç veritabanı) | Uçtan uca testler | **Gerçek Evren ve GRC ile denenmedi** |
+| Arayüz (Türkçe, klavye, mobil) | Tamam | Statik denetim + gerçek tarayıcı testi | Politika ve eşik düzenleme ekranı; tarayıcı testi CI'da yok |
+| Öneri, sapma, sağlık, etki, katılım analizi | Tamam | API ve uçtan uca testler | Anlık bildirim |
+| Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası, SBOM |
+| Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
+| **Öteki uygulamalardaki düzenlemeler** | **0 / 17 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
+
+Özet: orkestratör tarafı test ortamında pilota hazır. Canlıya geçişi Evren ve GRC tarafındaki düzenlemeler belirliyor;
+bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
+
+## 2. Canlıya giden yol (sıralı)
+
+| Faz | İş | Kimin işi | Bitti sayılır |
+| --- | --- | --- | --- |
+| 0 | Evren E-F3 (dal → `main`), E-F7, E-F8, E-F1, E-F4, E-F5 | Evren sahibi | `share_v1` ve araç `main`'de; iki dosya desteği |
+| 0 | GRC G-F2 (süper kullanıcı olmayan uygulama rolü), G-F1 (FDW ağı), G-F3, G-F4 | GRC sahibi | GRC test ortamında ajan çalışıyor |
+| 1 | Orkestratörün test kurulumu (`deploy/compose.yaml`), iki gerçek kişi (yönetici + güvenlik onaylayıcısı) | Platform | `check` → "Hazır." |
+| 1 | **GRC ← Evren** (test): `ci`, `ci_support`; GRC CMDB seçicisi yabancı tablodan okur (G-F5), Table API bir süre yanında | GRC sahibi + Evren sahibi onayı | Bir hafta sağlıklı, sapma yok |
+| 2 | ITSM katılımı (I-F1): katılım analizi, ajan, `itsm_share_v1` | ITSM ekibi | Analiz %100 |
+| 2 | **ITSM ← Evren** (`ci`, `ci_relation`), **ITSM ← GRC** (G-F6 `grc_share_v1`, G-F7) | Uygulama sahipleri | Test ortamında sağlıklı |
+| 3 | Üretim: demo hesabı kapalı, OIDC, bildirim, yedek geri yükleme denemesi, izleme | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
+| 4 | PPM ve CRM katılımı | Uygulama ekipleri | Katılım analiziyle |
+
+**Üretim kontrol listesi.**
+
+- `check` temiz.
+- Demo hesabı kapalı (`ORC_ALLOW_DEMO=0`, hesap devre dışı).
+- En az iki gerçek onaylayıcı.
+- Bütün bağlantılarda `sslmode=verify-full`.
+- Yedek alındı ve geri yükleme denendi (`audit verify`).
+- İmza anahtarı yedeği kasada.
+- Ajan belirteçleri yalnız 0600 dosyalarda.
+- Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
+
+## 3. Yapılacaklar (orkestratör)
+
+### Şimdi: canlıdan önce
+
+1. **Kurumsal kimlik (OIDC) ve çok etkenli doğrulama.** Evren'in sözleşmesi Entra ID kimliklerini taşıyor; kurum
+   büyük olasılıkla Entra ID kullanıyor. Yerel hesaplar yalnız acil durum için kalır. Bunu ASVS V2/V3 istiyor.
+   *Orkestratörün işi.*
+2. **Anlık bildirim** (e-posta, Teams). Kapsam: onay bekleyen talep, kritik öneri, sağlık düşüşü, başarısız iş. Bugün
+   öneriler 15 dakikada bir tazeleniyor ve kullanıcı panele bakmak zorunda. *Orkestratörün işi*; kanal kurumun
+   altyapısında.
+3. **Onay politikasının ve öneri eşiklerinin panelden, dört gözle değiştirilmesi.** Bugün ekran yalnız gösteriyor;
+   değişiklik veritabanı ayarıyla yapılıyor. Politikanın gevşetilmesi de dört gözlü olmalı (CLAUDE.md kural 6).
+4. **Ajan belirtecinin süresi ve yenilenmesi.** Örneğin 90 günlük belirteç, ajanın kendiliğinden yenilemesi, panelde
+   yaş uyarısı. İsteğe bağlı mTLS ile ajan kimliği.
+5. **İmza anahtarının kesintisiz yenilenmesi.** Ajan iki açık anahtar kabul eder, orkestratör yenisiyle imzalar, eskisi
+   süre sonunda düşer.
+6. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
+   tanımı).
+7. **Tarayıcı testinin CI'da çalışması.** Node ve Playwright, `package-lock.json` bütünlük özetiyle kilitli olmalı; bugün
+   test yalnız yerelde koşuyor, CI'da atlanıyor.
+8. **Sızmış parola denetimi** (ASVS 2.1.7): çevrimdışı liste, k-anonimlik. OIDC gelince yalnız acil durum hesapları için
+   gerekir.
+
+### Sonra
+
+1. **ITSM değişiklik kaydı entegrasyonu** (I-F2). Bağlantı talebi ITSM'de değişiklik kaydı olarak açılır; onaylar
+   ITSM'in değişiklik danışma kurulundan da gelebilir. *Onay sürecinin sahibi ITSM; orkestratör kaydı açar ve sonucu
+   okur.*
+2. **Paylaşımlı giriş sınırı.** Birden çok orkestratör örneği için sayaç PostgreSQL'de tutulur.
+3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
+4. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
+   sürümün kapanış tarihi.
+5. **Denetim dışa aktarımı** (CSV/PDF): onaylar, bağlantı geçmişi, kişisel veri erişimleri (KVKK envanteri için).
+6. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
+7. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
+   bağımlılığı).
+8. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
+   bağlantıya "kes" önerisi. Araştırma gerekiyor: yabancı tablolar `pg_stat_user_tables`'ta sayılmaz.
+
+### İleride
+
+- PPM ve CRM katılımı (katılım analiziyle).
+- Okuma yükü ağır bağlantılarda FDW yerine mantıksal çoğaltma seçeneği. Bu yeni ADR gerektirir: veri taşımak
+  orkestratörün kapsamı dışında (ADR-0001), karar uygulama sahiplerinindir.
+- Bölgeler ya da kurumlar arası federasyon.
+
+## 4. Ben olsam
+
+Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
+
+1. **Önce GRC'nin süper kullanıcı uygulama rolünü düzeltirdim (G-F2), sonra FDW.** Süper kullanıcı bütün kullanıcı
+   eşlemelerini, yani FDW parolalarını görür ve değiştirir. Bu düzeltilmeden açılan bağlantının güvenlik değeri düşer.
+2. **İlk canlı bağlantı olarak GRC ← Evren'i küçük açardım:** yalnız `ci` ve `ci_support`, yalnız gereken sütunlar.
+   Kişisel sütunlar (`owned_by_name`, `managed_by_name`, `*_entra_id`) GRC'nin işine yaramıyorsa seçilmemeli: amaç
+   yazmak ve güvenlik onayı gerekir, faydası yoktur. Table API iki hafta yedek olarak açık kalmalı.
+3. **Evren'de ilk iş E-F3'ü yaptırırdım:** `share_v1` bugün yalnız çalışma dalında. Bütün plan bu dalın `main`'e
+   alınmasına dayanıyor.
+4. **Kırıcı değişikliği yeni sürüm şemasıyla yapardım.** Sütun kaldırmak ya da tip değiştirmek `share_v2` demektir;
+   `share_v1` en az 90 gün yaşar. Orkestratörün etki analizi ("kaldırırsam ne olur?") ve öneriler bunu zaten gösteriyor;
+   bu kural iki ekibin sözleşmesine yazılmalı.
+5. **ITSM'i baştan katılım analiziyle başlatırdım.** `itsm_share_v1` görünümleri tasarım aşamasında yazılmalı (ham tablo
+   değil), uygulama rolü süper kullanıcı olmamalı, ajan ilk sürümle gelmeli. Bu, GRC'deki geriye dönük düzeltmeleri
+   ITSM'de hiç yaşamamak demektir.
+6. **Orkestratörü ayrı, küçük bir sanal makinede ve kendi veritabanıyla çalıştırırdım,** uygulama kümelerinden ayrı.
+   Orkestratör iş verisi görmez; ele geçirilse bile ajanların yerel değişmezleri onu sınırlar. Ayrı tutmak bu sınırı
+   korur.
+7. **Demo onaylayıcıyı ilk gerçek bağlantıdan önce kapatırdım** ve en az iki gerçek onaylayıcı atardım: biri uygulama
+   tarafından, biri güvenlikten. Dört göz ancak gerçek iki kişiyle anlam taşır.
+8. **Öneri ekranını haftalık 15 dakikalık bir rutine bağlardım.** Kapatılan öneriler gerekçeli kalır, böylece denetimde
+   "neden görmezden gelindi?" sorusunun yanıtı hazırdır.
+9. **Yedekten geri yüklemeyi canlıdan önce bir kez denerdim.** Denenmemiş yedek yedek sayılmaz. Geri yüklemeden sonra
+   `audit verify` ile zincir doğrulanır.
+10. **ITSM'in değişiklik süreciyle birleştirmeyi (I-F2) ikinci faza koyardım,** ilk faza değil. Önce bağlantı mekanizması
+    gerçek ortamda kanıtlanmalı; onay kanalını değiştirmek ondan sonra kolaydır.
+
+## 5. Bilinen sınırlar
+
+- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk).
+- Veri sınıfı tahmini kurallıdır ve tutucudur (ör. `phone_model` kişisel sayılır); düzeltmeyi üretici sahibi yapar.
+- Üreticinin satır kapsamı (Evren sınıf ve müşteri kapsamı) Evren'in kendi aracıyla denetlenir; orkestratör Evren'in
+  kaydını görmez.
+- Sertifikalı FDW eşlemesi tüketicide süper kullanıcı ister (PostgreSQL 16; ADR-0003). Öntanımlı yol SCRAM
+  doğrulayıcısıdır.
+- Compose kurulumunda orkestratör ile kendi veritabanı arasında TLS yoktur (aynı makine, iç ağ).

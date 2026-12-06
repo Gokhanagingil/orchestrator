@@ -245,6 +245,38 @@ def test_http_transport_bearer_and_error_mapping():
     assert exc.value.status == 0 and "esmag_abc" not in str(exc.value)
 
 
+class _Redirect(BaseHTTPRequestHandler):
+    hits: list[str] = []
+
+    def do_POST(self):  # noqa: N802
+        _Redirect.hits.append(self.path)
+        self.send_response(302)
+        self.send_header("Location", "http://127.0.0.1:9/elsewhere")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def test_http_transport_rejects_plain_http_file_scheme_bad_paths_and_redirects():
+    for url in ("http://orc.kurum.local", "file:///etc/passwd", "ftp://orc.kurum.local", "https://"):
+        with pytest.raises(ValueError):
+            HttpTransport(url, "esmag_abc")
+    t = HttpTransport("https://orc.kurum.local", "esmag_abc", timeout=1)
+    for path in ("agent/v1/hello", "//evil.example/x", "/agent\\v1"):
+        with pytest.raises(ValueError):
+            t.request("POST", path, {})
+    srv = HTTPServer(("127.0.0.1", 0), _Redirect)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(TransportError) as exc:
+            HttpTransport(f"http://127.0.0.1:{srv.server_port}", "esmag_abc", timeout=5).request("POST", "/agent/v1/hello", {})
+        assert exc.value.status == 302 and _Redirect.hits == ["/agent/v1/hello"]     # yönlendirme izlenmez
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # --- yerel değişmezler (gerçek katalog) -------------------------------------------------------------------------------
 
 @requires_pg

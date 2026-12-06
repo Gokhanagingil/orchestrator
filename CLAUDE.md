@@ -54,12 +54,13 @@ Kapsam ve ilkeler: `docs/adr/` (önce 0001 ve 0002). Mimari: `docs/01-mimari.md`
 ## Komutlar
 
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements/dev.txt
-.venv/bin/pip install --no-deps -e .
+python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/python -m pytest                                    # birim testleri
 ORC_TEST_PG=postgresql://postgres:...@127.0.0.1:5432/postgres .venv/bin/python -m pytest   # + PostgreSQL ve gerçek postgres_fdw
 ORC_DEV_PG=postgresql://postgres:...@127.0.0.1:5432/postgres .venv/bin/python -m esm_orchestrator.tools.dev   # geliştirme sunucusu (http://127.0.0.1:8095)
 .venv/bin/esm-agent --help                                    # ajan
+docker build -f deploy/Dockerfile -t esm-orchestrator:0.1.0 .    # imaj; kurulum: docs/KURULUM.md (deploy/)
 ```
 
 ## Tamamlanma tanımı

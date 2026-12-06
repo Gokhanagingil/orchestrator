@@ -1,6 +1,8 @@
 # Durum
 
-Son güncelleme: 2026-12-06 · Aşama: **temel** (API, dört göz, ajan, uçtan uca uygulama, arayüz, öneri ve katılım analizi). Bu dosya her çalışma oturumunun sonunda güncellenir.
+Son güncelleme: 2026-12-06 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
+arayüz, öneri ve katılım analizi, kurulum paketi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve
+öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -21,6 +23,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Kimlik ve oturum (ADR-0007); ajan protokolü: çekme modeli, çekişte imzalanan iş, tek işlem, tekrar koruması (ADR-0008).
 - Öneri motoru kural tabanlı ve kendisi hiçbir şeyi değiştirmez; sapma yalnız taze görüntüyle; sağlık yoklaması
   tüketici ajanında; etki ve katılım analizi (ADR-0009).
+- Kurulum paketi: özetle sabit ve hash'li tek imaj, sırları üreten compose servisi, süper kullanıcı olmayan veritabanı
+  rolü, sertleştirilmiş konteyner ve systemd birimleri (ADR-0010).
 
 ## Yapılanlar
 
@@ -109,6 +113,34 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     sihirbaz → talep, demo onaycıyla onay, katılım, 375 px'te taşma yok], öneri/etki/katılım API 7; uçtan uca
     senaryoya yoklama, elle bozulan yetki → kritik öneri + sapma + denetim izi → düzelince çözülme eklendi).
 
+- **Adım 7–9 (2026-12-06): gerçek sözleşmeli tohum, güvenlik sıkılaştırma, kurulum paketi, kurulum belgesi ve yol
+  haritası** (`tools/contracts.py`, `deploy/`, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`; ADR-0010).
+  - Tohum: Evren `share_v1` sözleşmesi Evren göç 0107'den birebir alındı (yalnız okundu, Evren commit 6ed3a46):
+    8 görünüm, `ci` 51 sütun, gerçek tipler. GRC için önerilen `grc_share_v1` (G-F6): risk, kontrol, istisna,
+    tedarikçi özeti; vergi kimliği ve iletişim bilgisi yok.
+  - Güvenlik:
+    - ajan HTTP katmanı yalnız https (yerel deneme dışında); yönlendirme, `file:` ve şüpheli yol reddediliyor,
+    - bandit `-ll -ii` bulguları gerçekten giderildi (parametreli sorgular; doğrulama `assert` yerine hata),
+    - statik dosyalarda `no-cache`,
+    - gitleaks bütün geçmişte temiz ve CI'da çalışıyor,
+    - pip-audit temiz,
+    - CI artık hiçbir paketi kilitsiz kurmuyor (derleme ve güvenlik araçları da hash'li).
+  - Hazırlık denetimi (`check`) genişledi: imza anahtarı ve izinleri, veritabanı TLS'i, süper kullanıcı rolü, denetim
+    zinciri, demo uyarısı. İmza anahtarı üretimde 0600 değilse sunucu açılmıyor.
+  - Kurulum paketi gerçek Docker'da denendi:
+    - `docker compose up --wait` boş birimlerle açıldı; sırlar üretildi; süper kullanıcı olmayan `orc` rolü oluştu,
+    - göç ve imza anahtarı tamam; sağlık 200,
+    - orkestratör veritabanı parolasını okuyamıyor,
+    - yeniden açılışta anahtar ve sırlar korunuyor,
+    - vekil başlıklarına yalnız geçitten güveniliyor,
+    - `check` yöneticisiz kurulumda 1, yönetici açıldıktan sonra 0 dönüyor.
+  - Ajan paketi: sertleştirilmiş `esm-agent@.service`, örnek ayar (yüklenebilirliği testli), Evren bağdaştırıcısı
+    örneği Evren'in gerçek `share-consumers` komutuyla. Docker'sız kurum için `esm-orchestrator.service`.
+  - Belgeler: `docs/KURULUM.md` (kimin işi tablosu, pilot ve kurumsal kurulum, katılım, DBA'nın tek seferlik işi,
+    ajan, ağ, ilk bağlantılar, işletim, sorun giderme) ve `docs/YOL_HARITASI.md` (nerede duruyoruz, canlıya giden yol,
+    yapılacaklar, "Ben olsam"). Tehdit modeline dağıtım ve tedarik zinciri bölümü eklendi.
+  - Testler: 193 (tohum 4, kurulum paketi 15, ajan HTTP katmanı 1).
+
 ## Bilinen eksikler
 
 - Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS yol haritasında.
@@ -118,10 +150,16 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
+- Tarayıcı testi CI'da atlanıyor (Node + Playwright kilitli kurulmadı); yerelde yeşil.
+- İmaj imzası ve SBOM yok; imza anahtarı yenilemesi kesintisiz değil; sızmış parola denetimi yok.
+- Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
 
-## Sıradaki adımlar (sırayla)
+## Sıradaki adımlar (sırayla; ayrıntı YOL_HARITASI.md)
 
-1. Adım 7–9: Evren/GRC/ITSM tohumu, güvenlik sıkılaştırma, kurulum paketi, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`.
+1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
+2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
+3. Orkestratör: OIDC ve çok etkenli doğrulama, anlık bildirim, politika ve eşiklerin panelden dört gözle değiştirilmesi,
+   ajan belirteci yenileme, kesintisiz imza anahtarı yenileme, tarayıcı testinin CI'a alınması.
 
 ## Proje sahibinden beklenenler
 
