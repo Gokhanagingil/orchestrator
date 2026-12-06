@@ -19,7 +19,8 @@ Kapsam ve ilkeler: `docs/adr/` (önce 0001 ve 0002). Mimari: `docs/01-mimari.md`
 - Büyük adımlardan önce ne kadarının bittiğini ve sıradaki adımı söyle. Oturum sonunda `DURUM.md`'yi güncelle.
 - Kalıcı kararlar `docs/adr/` altında ADR olarak yazılır.
 - Ekranlar basit, sade ve yönlendirici; bir isteği karşılarken ekranı zorlaştırma.
-- Evren ve GRC depolarını okuyabilirsin; o depolarda değişiklik proje sahibinin açık onayını ister.
+- Evren ve GRC depolarını okuyabilirsin. **Proje sahibinin talimatı (06.12.2026): o depolarda değişiklik yapılmaz.**
+  Gereken düzenlemeler `docs/DIS-DEGISIKLIKLER.md`'ye yazılır ve orkestratör bunlar yapılmış varsayılarak geliştirilir.
 
 ## Dil
 

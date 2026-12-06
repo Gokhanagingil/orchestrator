@@ -1,0 +1,36 @@
+# Öteki uygulamalarda gereken düzenlemeler
+
+Proje sahibinin talimatı (06.12.2026): **GRC ve Evren depolarında şu an değişiklik yapılmaz.** Orkestratörün ihtiyaç duyduğu
+düzenlemeler burada not edilir ve orkestratör bunlar **yapılmış varsayılarak** geliştirilir. Her madde ilgili uygulamanın
+sahibinin onayıyla, o uygulamanın deposunda yapılır.
+
+Durum: `bekliyor` (yapılmadı) · `hazır dal` (dalda var, birleştirilmedi) · `yapıldı`.
+
+## GRC Platformu (`Gokhanagingil/tedarik`)
+
+| No | Düzenleme | Neden | Orkestratör ne varsayıyor | Durum |
+| --- | --- | --- | --- | --- |
+| G-F1 | Veritabanı konteynerinin isteğe bağlı FDW ağına bağlanması (`deploy/compose.fdw.yaml`, `fdw.env`; GRC K-038) | Veritabanı yalnız iç ağda; FDW bağlantısını veritabanı sunucusu açar, Evren'e ulaşamaz | GRC veritabanı Evren veritabanına TLS ile ulaşabiliyor | hazır dal: `claude/fdw-hazirligi` (06.12.2026 talimatından önce açıldı; birleştirilmedi, dokunulmuyor) |
+| G-F2 | Ayrı, en az yetkili uygulama rolü (`tedarik_app`, nesnelerin sahibi); `tedarik` yalnız kurulum/bakım | Uygulama bugün süper kullanıcı rolüyle bağlanıyor; süper kullanıcı her kullanıcı eşlemesini görür ve değiştirir | Uygulama rolü süper kullanıcı değil; yabancı tablolar bu role `SELECT` ile açılır | bekliyor |
+| G-F3 | Tek seferlik veritabanı kurulumu: `CREATE EXTENSION postgres_fdw`, `esm_agent` rolü (süper kullanıcı değil), `USAGE ON FOREIGN DATA WRAPPER`, veritabanında `CREATE` | `postgres_fdw` güvenilir eklenti değil; süper kullanıcı bir kez kurar | Katılım analizinin ürettiği betik GRC veritabanında çalıştırılmış | bekliyor |
+| G-F4 | `esm-agent` servisinin GRC kurulumuna eklenmesi (compose profili; ajan ayarı ve sır dosyası sunucuda) | Planları GRC tarafında ajan uygular | GRC'nin her ortamında bir ajan çalışıyor | bekliyor |
+| G-F5 | CMDB modülünün CI'ları `evren.*` yabancı tablolarından okuması (CI seçici, destek sonu riski); Table API bir süre yanında | FDW'ye geçiş GRC sahibinin kararı (Evren ADR-0108) | GRC, `evren.ci` ve `evren.ci_support` yabancı tablolarını kullanıyor | bekliyor |
+| G-F6 | (İleride) GRC'nin kendi paylaşım şeması (`grc_share_v1`: risk, kontrol, istisna, tedarikçi özeti) | ITSM ve Evren'in GRC verisini okuması | Orkestratör GRC'yi üretici olarak da destekler (genel üretici bağdaştırıcısı) | bekliyor |
+
+## Evren CMDB (`Gokhanagingil/evren`)
+
+| No | Düzenleme | Neden | Orkestratör ne varsayıyor | Durum |
+| --- | --- | --- | --- | --- |
+| E-F1 | `share-consumers` istenen durum dosyasında tüketici başına isteğe bağlı SCRAM doğrulayıcısı (`password_verifier`); varsa rol parolasız değil bu doğrulayıcıyla açılır | Sertifikalı kullanıcı eşlemesi tüketicide süper kullanıcı ister (PostgreSQL 16'da sınandı; ADR-0003) | Evren ajanı tüketici kaydına doğrulayıcıyı yazar; Evren aracı rolü bununla açar | bekliyor |
+| E-F2 | `docs/19-veri-paylasimi.md` bölüm 4'e not: `sslcert/sslkey` ve `password_required` süper kullanıcıya özgü | Örnek komut süper kullanıcı olmayan rolle hata verir | — (belge) | bekliyor |
+| E-F3 | Çalışma dalının (`claude/cool-knuth-r3lw30`) `main`'e alınması | `main` ilk aktarımda kalmış; ADR-0108 ve `share_v1` yalnız dalda | `share_v1` ve `share_consumers.py` üretimde var | bekliyor |
+| E-F4 | Tek seferlik kurulum: `esm-agent` için Evren tarafında `share-consumers` aracını çalıştırabilen ayrı işletim yolu (ajan aracı konteynerde çağırır) ve `pg_hba` satırı (`hostssl evren evren_share_<ad> <ağ> scram-sha-256`) | Üretici tarafını ajan uygular; araç sahip rolüyle çalışır | Evren ajanı `evren share-consumers apply --file <dosya> --by esm-orchestrator` çalıştırabiliyor | bekliyor |
+| E-F5 | Evren veritabanının FDW ağına açılması (ortak `esm-data` ağı ya da kurum ağında 5432/TLS, yalnız tüketici ağlarından) | Tüketiciler Evren veritabanına bağlanır | Evren veritabanına tüketici ağlarından TLS ile ulaşılabiliyor | bekliyor |
+| E-F6 | (Öneri) `share_v1.contract` görünümüne sütun veri sınıfı (`classification`) | Orkestratör veri sınıfını tahmin ediyor; kaynağında bilinmesi daha doğru | Yoksa orkestratörün tahmini ve üretici sahibinin düzeltmesi kullanılır | bekliyor |
+
+## ITSM (henüz yok)
+
+| No | Düzenleme | Neden | Durum |
+| --- | --- | --- | --- |
+| I-F1 | Katılım analizi ile başlar: veritabanı PostgreSQL 16+, uygulama rolü süper kullanıcı değil, ajan, `evren.ci` için abonelik; kendi paylaşım şeması (`itsm_share_v1`: olay, değişiklik özeti) | ITSM ekosisteme orkestratörle katılır | bekliyor |
+| I-F2 | Bağlantı taleplerinin değişiklik kaydı olarak ITSM'de açılması (ADR-0006 madde 5) | Onay süreci ITSM'in işi | bekliyor |
