@@ -1,0 +1,148 @@
+// Tarayıcı testi (Playwright): giriş, gezinme, bağlantı sihirbazı → talep, demo onaycıyla dört göz, katılım analizi,
+// klavye, mobilde yatay taşma, konsol/CSP hatası yok. Kullanım: BASE=… ADMIN_PW=… DEMO_PW=… node tests/ui/smoke.mjs
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const BASE = process.env.BASE;
+const SHOTS = process.env.SHOT_DIR || '';
+const problems = [];
+const fail = (m) => { throw new Error(m); };
+const step = (m) => console.log(`• ${m}`);
+
+function watch(page) {
+  page.on('console', (msg) => {
+    // Oturumsuz /api/session ve hatalı giriş 401 döner; tarayıcının bunu konsola yazması beklenen davranış.
+    if (msg.type() === 'error' && !/status of 401/.test(msg.text())) problems.push(`konsol: ${msg.text()}`);
+  });
+  page.on('pageerror', (err) => problems.push(`sayfa hatası: ${err.message}`));
+}
+
+async function login(page, user, pw) {
+  await page.goto(`${BASE}/#/genel`);
+  await page.getByLabel('Kullanıcı adı').fill(user);
+  await page.getByLabel('Parola').fill(pw);
+  await page.getByRole('button', { name: 'Giriş' }).click();
+  await page.getByRole('heading', { name: 'Genel bakış' }).waitFor();
+}
+
+async function noOverflow(page, label) {
+  const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+  if (sw > iw + 1) fail(`${label}: yatay taşma (${sw} > ${iw})`);
+}
+
+const browser = await chromium.launch();
+try {
+  // 1) Yönetici: klavye, genel bakış, sihirbaz, talep.
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  watch(page);
+  await page.goto(`${BASE}/`);
+  await page.getByRole('heading', { name: 'ESM Orkestratör' }).waitFor();
+  const focused = () => page.evaluate(() => {
+    const el = document.activeElement;
+    return el ? (el.labels?.[0]?.textContent || el.textContent || '').trim() : '';
+  });
+  if (await focused() !== 'Kullanıcı adı') fail('giriş ekranında odak kullanıcı adında olmalı');
+  for (const want of ['Parola', 'Giriş']) {
+    await page.keyboard.press('Tab');
+    if (await focused() !== want) fail(`Tab sırası bozuk: "${want}" bekleniyordu, odak: ${await focused()}`);
+  }
+  await page.getByLabel('Kullanıcı adı').focus();
+  await page.keyboard.press('Shift+Tab');
+  if (await focused() !== 'İçeriğe geç') fail(`"İçeriğe geç" bağlantısı klavyeyle ulaşılabilir olmalı, odak: ${await focused()}`);
+  const skipLeft = await page.locator('a.skip').evaluate((el) => el.getBoundingClientRect().left);
+  if (skipLeft < 0) fail('"İçeriğe geç" odaklanınca görünür olmalı');
+  step('klavye: odak sırası ve "İçeriğe geç" bağlantısı');
+  await page.getByLabel('Kullanıcı adı').fill('yonetici');
+  await page.getByLabel('Parola').fill('yanlis-parola-deneme');
+  await page.getByRole('button', { name: 'Giriş' }).click();
+  await page.getByRole('alert').filter({ hasText: 'hatalı' }).waitFor();
+  step('hatalı giriş: genel ileti');
+  await login(page, 'yonetici', process.env.ADMIN_PW);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/01-genel-bakis.png`, fullPage: true });
+  step('genel bakış');
+
+  for (const [hash, title] of [['katalog', 'Katalog'], ['uygulamalar', 'Uygulamalar'], ['ajanlar', 'Ajanlar'], ['oneriler', 'Öneriler'],
+    ['talepler', 'Talepler'], ['denetim', 'Denetim izi'], ['yonetim', 'Yönetim'], ['katilim', 'Katılım analizi'], ['baglantilar', 'Bağlantılar']]) {
+    await page.goto(`${BASE}/#/${hash}`);
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  }
+  step('bütün ekranlar açıldı');
+
+  await page.goto(`${BASE}/#/katalog`);
+  await page.getByRole('link', { name: 'share_v1' }).first().click();
+  await page.getByRole('heading', { name: /evren · share_v1/ }).waitFor();
+  await page.getByRole('button', { name: 'ci görünümünü kaldırırsam ne olur?' }).click();
+  await page.getByText('Hiçbir bağlantı etkilenmez.').waitFor();
+  step('sözleşme ayrıntısı ve etki analizi');
+
+  await page.goto(`${BASE}/#/yeni`);
+  await page.getByLabel('Ortam').selectOption('uretim');
+  await page.getByLabel('Veriyi okuyacak uygulama (tüketici)').selectOption('itsm');
+  await page.getByLabel('Veriyi paylaşan uygulama (üretici)').selectOption('evren');
+  await page.getByRole('button', { name: 'İleri' }).click();
+  await page.getByText('share_v1').first().waitFor();
+  await page.getByRole('button', { name: 'İleri' }).click();
+  await page.getByRole('heading', { name: 'Hangi sütunlar gerekli?' }).waitFor();
+  for (const col of ['sys_id', 'name', 'sys_class_name']) {
+    await page.locator('fieldset', { hasText: /^ci —/ }).first().locator(`input[value="${col}"]`).check();
+  }
+  await page.getByRole('button', { name: 'İleri' }).click();
+  await page.getByLabel('Amaç').fill('Olay kaydında etkilenen CI adını ve sınıfını göstermek (ITSM olay modülü)');
+  await page.getByRole('button', { name: 'Önizle' }).click();
+  await page.getByRole('heading', { name: 'Sade özet' }).waitFor();
+  await page.getByRole('heading', { name: 'Gerekecek onaylar' }).waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/02-sihirbaz-onizleme.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Talebi gönder' }).click();
+  await page.getByRole('heading', { name: /^T-\d+: Yeni bağlantı$/ }).waitFor();
+  const code = (await page.getByRole('heading', { name: /^T-\d+/ }).textContent()).split(':')[0];
+  if (await page.getByRole('button', { name: 'Onayla' }).count()) fail('talep eden kendi talebini onaylayabiliyor görünüyor');
+  step(`sihirbaz → ${code} (talep eden onay düğmesi görmüyor)`);
+
+  await page.goto(`${BASE}/#/katilim`);
+  await page.getByLabel('Uygulama anahtarı').fill('ppm');
+  await page.getByLabel('Uygulama adı').fill('PPM');
+  await page.getByLabel('PostgreSQL ana sürümü').fill('14');
+  await page.getByRole('button', { name: 'Analiz et', exact: true }).click();
+  await page.getByText(/Hazırlık: %\d+/).waitFor();
+  await page.getByRole('heading', { name: 'Ben olsam' }).waitFor();
+  await page.getByText('Engel', { exact: true }).first().waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/03-katilim.png`, fullPage: true });
+  step('katılım analizi (PostgreSQL 14 engel olarak işaretlendi)');
+  await page.getByRole('button', { name: 'Çıkış' }).click();
+  await page.getByRole('button', { name: 'Giriş' }).waitFor();
+
+  // 2) Demo onaycı: onay kutusu → onay.
+  await login(page, 'demo.onayci', process.env.DEMO_PW);
+  await page.goto(`${BASE}/#/onay`);
+  await page.getByRole('link', { name: code }).click();
+  await page.getByRole('button', { name: 'Onayla' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
+  await page.locator('.badge', { hasText: 'Onaylandı' }).first().waitFor();
+  await page.getByText('demo', { exact: true }).first().waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-talep-onaylandi.png`, fullPage: true });
+  step(`demo onaycı ${code} talebini onayladı (ajan bekleniyor)`);
+
+  // 3) Mobil: yatay taşma yok.
+  const mctx = await browser.newContext({ viewport: { width: 375, height: 800 }, deviceScaleFactor: 1 });
+  const m = await mctx.newPage();
+  watch(m);
+  await login(m, 'yonetici', process.env.ADMIN_PW);
+  for (const hash of ['genel', 'katalog', 'yeni', 'talepler', `talep/${code.slice(2)}`, 'katilim', 'uygulamalar', 'denetim', 'yonetim', 'oneriler']) {
+    await m.goto(`${BASE}/#/${hash}`);
+    await m.locator('main h1').first().waitFor();
+    await m.waitForTimeout(150);
+    await noOverflow(m, hash);
+  }
+  if (SHOTS) await m.screenshot({ path: `${SHOTS}/05-mobil-talep.png`, fullPage: true });
+  step('mobil (375 px): yatay taşma yok');
+  if (problems.length) fail(problems.join('\n'));
+  console.log('TAMAM');
+} catch (err) {
+  console.error(`HATA: ${err.message}`);
+  if (problems.length) console.error(problems.join('\n'));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

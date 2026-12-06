@@ -3,12 +3,17 @@ parola ve kullanıcı eşlemesi seçenekleri gönderilmez (CLAUDE.md kural 8).""
 from __future__ import annotations
 
 import fnmatch
+import time
 from datetime import UTC, datetime
 from typing import Any
+
+import psycopg
+from psycopg import sql
 
 from esm_orchestrator.core import names
 
 from .config import AgentConfig
+from .errors import classify
 
 
 def _columns(conn: Any, oid: int) -> list[dict[str, Any]]:
@@ -70,6 +75,35 @@ def _fdw(conn: Any) -> dict[str, Any]:
             "managed_schemas": managed}
 
 
+def health(cfg: AgentConfig, conn: Any, fdw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Yönetilen her yabancı sunucu için yoklama: okuyucu rolle ilk yabancı tablodan ``SELECT 1 … LIMIT 1``. Yalnız
+    başarı, süre ve hata sınıfı gönderilir; okunan satır gönderilmez (CLAUDE.md kural 8)."""
+    managed_servers = {s["name"] for s in fdw.get("servers") or [] if s.get("managed")}
+    managed_schemas = set(fdw.get("managed_schemas") or [])
+    out = []
+    for server in sorted(managed_servers):
+        tables = [t for t in fdw.get("foreign_tables") or [] if t["server"] == server and t["schema"] in managed_schemas]
+        role = next((m["role"] for m in fdw.get("mappings") or [] if m["server"] == server
+                     and m["role"] in cfg.reader_roles), None)
+        if not tables or role is None:
+            continue
+        schema = tables[0]["schema"]
+        started = time.monotonic()
+        item: dict[str, Any] = {"server": server, "schema": schema}
+        try:
+            with conn.transaction():
+                conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
+                conn.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(schema, tables[0]["name"])))
+            item.update(ok=True, latency_ms=int((time.monotonic() - started) * 1000))
+        except psycopg.Error as exc:
+            code, message = classify(exc)
+            item.update(ok=False, error_code=code, message=message[:300])
+        finally:
+            conn.execute("RESET ROLE")
+        out.append(item)
+    return out
+
+
 def take(cfg: AgentConfig, conn: Any) -> dict[str, Any]:
     me = conn.execute("SELECT current_user AS name, rolsuper, rolcreaterole, rolbypassrls FROM pg_roles "
                       "WHERE rolname = current_user").fetchone()
@@ -82,6 +116,7 @@ def take(cfg: AgentConfig, conn: Any) -> dict[str, Any]:
     }
     if cfg.consumer_enabled:
         snap["fdw"] = _fdw(conn)
+        snap["health"] = health(cfg, conn, snap["fdw"])
     if cfg.producer.enabled:
         snap["shares"] = _shares(cfg, conn) if cfg.producer.adapter == "generic" or cfg.producer.share_schemas else []
         if cfg.producer.adapter == "generic":

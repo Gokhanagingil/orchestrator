@@ -12,3 +12,4 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0006](0006-ortamlar-ve-onay-politikasi.md) | Ortamlar ve onay politikası: ortamlar karışmaz, dört göz (ek: çok sıfatlı onay, demo onaylayıcı) |
 | [0007](0007-kimlik-ve-oturum.md) | Kimlik, oturum ve istek güvenliği: scrypt, kilit, sunucu tarafı oturum, üç katmanlı CSRF, demo hesabı |
 | [0008](0008-ajan-protokolu.md) | Ajan protokolü: çekme modeli, çekişte imzalanan iş, yerel değişmezler, tek işlem, tekrar koruması |
+| [0009](0009-oneri-sapma-etki-katilim.md) | Öneri motoru (kural tabanlı, parmak izli, kendisi değiştirmez), taze görüntüyle sapma, sağlık yoklaması, etki ve katılım analizi |

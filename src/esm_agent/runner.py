@@ -71,9 +71,12 @@ class Agent:
 
     def once(self, *, catalog: bool | None = None) -> dict[str, Any]:
         self.hello()
-        due = catalog if catalog is not None else (time.monotonic() - self._last_catalog > self.cfg.catalog_minutes * 60)
+        jobs = self.process_jobs()
+        # İş uygulandıysa katalog hemen tazelenir: orkestratör sapmayı eski görüntüyle değil yeni durumla ölçer.
+        due = catalog if catalog is not None else (
+            any(j.get("ok") for j in jobs) or time.monotonic() - self._last_catalog > self.cfg.catalog_minutes * 60)
         cat = self.send_catalog() if due else None
-        return {"catalog": cat, "jobs": self.process_jobs()}
+        return {"catalog": cat, "jobs": jobs}
 
     def run_forever(self) -> None:  # pragma: no cover - süreç döngüsü
         backoff = self.cfg.poll_seconds

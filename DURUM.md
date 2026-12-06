@@ -1,6 +1,6 @@
 # Durum
 
-Son güncelleme: 2026-12-06 · Aşama: **temel** (API, dört göz, ajan ve uçtan uca uygulama). Bu dosya her çalışma oturumunun sonunda güncellenir.
+Son güncelleme: 2026-12-06 · Aşama: **temel** (API, dört göz, ajan, uçtan uca uygulama, arayüz, öneri ve katılım analizi). Bu dosya her çalışma oturumunun sonunda güncellenir.
 
 ## Hedef
 
@@ -19,6 +19,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Python 3.12, FastAPI, psycopg 3, derlemesiz arayüz; Evren ile aynı yığın (ADR-0005).
 - Ortamlar karışmaz; onay politikası (ADR-0006).
 - Kimlik ve oturum (ADR-0007); ajan protokolü: çekme modeli, çekişte imzalanan iş, tek işlem, tekrar koruması (ADR-0008).
+- Öneri motoru kural tabanlı ve kendisi hiçbir şeyi değiştirmez; sapma yalnız taze görüntüyle; sağlık yoklaması
+  tüketici ajanında; etki ve katılım analizi (ADR-0009).
 
 ## Yapılanlar
 
@@ -84,21 +86,42 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     yetki alması).
   - Testler: 163 (ajan birim 14, uçtan uca 4).
 
+- **Adım 5–6 (2026-12-06): arayüz, öneri motoru, sapma, etki ve katılım analizi** (`web/`, `services/insights.py`,
+  `services/onboarding.py`, `api/insight_routes.py`, `tools/`; ADR-0009).
+  - Arayüz (derlemesiz, Türkçe, klavye ve mobil uyumlu): genel bakış, onay kutusu, bağlantılar ve ayrıntı (sağlık,
+    sapma, yoklamalar), 5 adımlı bağlantı sihirbazı (sade özet + SQL önizleme + gerekecek onaylar), öneriler, katalog ve
+    sözleşme (veri sınıfı, kullanım, "kaldırırsam ne olur?"), uygulamalar ve ortam örnekleri (ajan kaydı: belirteç bir
+    kez), talepler ve ayrıntı (onay/ret/geri çekme/yeniden deneme, zaman çizelgesi), ajanlar, katılım analizi, denetim
+    izi (zincir doğrulama), yönetim (kullanıcılar, tek seferlik parola, politika görünümü), parola değiştirme.
+  - Öneri motoru: yeni sütun/görünüm, kırıcı değişiklik, sahipsiz bağlantı, sapma, parola yaşı, sağlık, ajan
+    yok/çevrimdışı/süper kullanıcı, TLS, başarısız/ajan bekleyen talep, veri sınıfı tahmini, kullanılmayan sözleşme, demo
+    hesabı. Parmak izli; kapatılan kapalı kalır, düzelen kendiliğinden çözülür.
+  - Düzenli sağlık yoklaması (tüketici ajanı, satır göndermeden), sağlık değişimi denetim izinde.
+  - Katılım analizi: "kimin işi" ve "ne yapılmalı" ile madde madde hazırlık, engeller, "Ben olsam", kurulum betikleri,
+    ajan ayarı, `pg_hba`, güvenlik duvarı; ajan katalog gönderdiyse gerçek durum.
+  - Yerel geliştirme sunucusu (`python -m esm_orchestrator.tools.dev`, `ORC_DEV_PG`) ve sentetik tohum (Evren, GRC,
+    ITSM; yönetici + demo onaycı).
+  - Testlerin bulduğu ve düzeltilen hatalar: sapmanın bağlantıdan önceki (eski) üretici görüntüsüyle ölçülüp yanlış
+    "rol yok" alarmı vermesi (artık yalnız taze görüntü; ajan iş sonrası katalogu hemen gönderir); kırıcı sözleşme
+    değişikliğinin tüketici görüntüsü yokken gözden kaçması; ilk açılışta yersiz "oturum sona erdi" bildirimi; ortam
+    adı olmayan yinelenen öneriler.
+  - Testler: 173 (arayüz statik denetim 2, gerçek tarayıcı 1 [Playwright: giriş, klavye, bütün ekranlar, etki analizi,
+    sihirbaz → talep, demo onaycıyla onay, katılım, 375 px'te taşma yok], öneri/etki/katılım API 7; uçtan uca
+    senaryoya yoklama, elle bozulan yetki → kritik öneri + sapma + denetim izi → düzelince çözülme eklendi).
+
 ## Bilinen eksikler
 
-- Arayüz henüz yok (Adım 5–6); işlemler API ve komut satırıyla.
 - Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS yol haritasında.
-- Sağlık yoklaması yalnız uygulama sırasında; düzenli yoklama ve sapma uyarısı Adım 5–6'da.
-- Onay politikası panelden değişmiyor (veritabanı ayarı); kurumsal kimlik sağlayıcısı (OIDC) yok.
+- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk); anlık bildirim (e-posta/sohbet) yok.
+- Onay politikası ve öneri eşikleri panelden yalnız görülür; değişiklik veritabanı ayarıyla.
+- Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar.
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
 
 ## Sıradaki adımlar (sırayla)
 
-1. Adım 5–6: arayüz (genel bakış, uygulamalar, katalog, bağlantı sihirbazı, onay kutusu, öneriler, katılım, ajanlar,
-   denetim izi, yönetim); öneri motoru, sapma, etki analizi, katılım analizi; düzenli sağlık yoklaması.
-2. Adım 7–9: Evren/GRC/ITSM tohumu, güvenlik sıkılaştırma, kurulum paketi, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`.
+1. Adım 7–9: Evren/GRC/ITSM tohumu, güvenlik sıkılaştırma, kurulum paketi, `docs/KURULUM.md`, `docs/YOL_HARITASI.md`.
 
 ## Proje sahibinden beklenenler
 

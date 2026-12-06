@@ -1,0 +1,372 @@
+// Görünümler (2): katalog, bağlantılar, bağlantı sihirbazı, talepler, onay kutusu, denetim izi, yönetim.
+import {
+  api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, confirmDialog, hasRole, owns,
+  kv, link, lower, loading,
+} from './lib.js';
+
+const CLASS_HELP = { public: 'Genel', internal: 'İç kullanım', personal: 'Kişisel veri (KVKK): güvenlik onayı ve amaç gerekir', restricted: 'Kısıtlı: paylaşılamaz' };
+const SOURCE = { owner: 'üretici sahibinin kararı', producer: 'üreticinin beyanı', guess: 'orkestratörün tahmini' };
+
+// ------------------------------------------------------------------------------------------------ katalog
+
+export async function catalogView(main, route) {
+  const data = await api('GET', '/api/contracts');
+  const q = h('input', { type: 'search', placeholder: 'Uygulama, şema…', 'aria-label': 'Sözleşmelerde ara', value: route.query.get('q') || '' });
+  const list = h('div');
+  const draw = () => {
+    const term = lower(q.value);
+    mount(list, table([
+      { label: 'Uygulama', key: 'app' }, { label: 'Ortam', key: 'env' }, { label: 'Paylaşım şeması', render: (c) => link(`#/sozlesme/${c.id}`, c.schema) },
+      { label: 'Görünüm / sütun', render: (c) => `${c.objects} / ${c.columns}` },
+      { label: 'Veri sınıfları', render: (c) => h('span', { class: 'row' }, Object.entries(c.classes).map(([k, n]) => badge(k, `${badge(k).textContent} ${n}`))) },
+      { label: 'Durum', render: (c) => badge(c.status) }, { label: 'Son görülme', render: (c) => ago(c.last_seen_at) },
+    ], data.items.filter((c) => !term || lower(`${c.app} ${c.env} ${c.schema}`).includes(term)), (c) => { location.hash = `#/sozlesme/${c.id}`; }));
+  };
+  q.addEventListener('input', draw);
+  draw();
+  mount(main, h('h1', {}, 'Katalog'), h('p', { class: 'lead' }, 'Üretici uygulamaların paylaştığı görünümler ve sütunlar. Ajanlar katalogu düzenli gönderir; burada yalnız şema bilgisi vardır, iş verisi yoktur.'),
+    h('div', { class: 'field' }, q), list);
+}
+
+export async function contractDetail(main, route) {
+  const id = route.args[0];
+  const [c, use] = await Promise.all([api('GET', `/api/contracts/${id}`), api('GET', `/api/contracts/${id}/usage`)]);
+  const usage = use.usage;
+  const impactBox = h('div');
+  const showImpact = async (obj, col) => {
+    try {
+      const r = await api('GET', `/api/contracts/${id}/impact?object=${encodeURIComponent(obj)}${col ? `&column=${encodeURIComponent(col)}` : ''}`);
+      mount(impactBox, section(`Etki analizi: ${r.target} kaldırılırsa`, r.affected.length
+        ? table([{ label: 'Bağlantı', render: (a) => link(`#/baglanti/${a.subscription_id}`, a.consumer_name) }, { label: 'Ortam', key: 'env' }, { label: 'Kullandığı', render: (a) => a.columns.join(', ') }, { label: 'Durum', render: (a) => badge(a.status) }], r.affected)
+        : h('div', { class: 'notice ok' }, 'Hiçbir bağlantı etkilenmez.'), h('ol', { class: 'steps' }, r.steps.map((s) => h('li', {}, s.replace(/^\d+\.\s*/, ''))))));
+      impactBox.scrollIntoView({ behavior: 'smooth' });
+    } catch (err) { toast(err.message, true); }
+  };
+  const canClassify = c.can_classify;
+  mount(main, h('p', { class: 'small' }, link('#/katalog', '← Katalog')),
+    h('h1', {}, `${c.app} · ${c.schema}`), h('p', { class: 'lead' }, `${c.env} ortamı · sürüm ${c.version} · ${c.objects} görünüm, ${c.columns} sütun · son görülme ${ago(c.last_seen_at)}`),
+    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: `#/yeni?producer=${c.app}&env=${c.env}&schema=${c.schema}` }, 'Bu veriye bağlantı iste')),
+    c.content.objects.map((o) => section(`${o.name}${o.description ? ` — ${o.description}` : ''}`, table([
+      { label: 'Sütun', render: (col) => h('div', {}, h('strong', {}, col.name), col.description ? h('div', { class: 'small muted' }, col.description) : null) },
+      { label: 'Tip', key: 'type' },
+      { label: 'Veri sınıfı', render: (col) => h('div', {}, canClassify ? classSelect(id, o.name, col) : badge(col.classification), h('div', { class: 'small muted' }, SOURCE[col.class_source] || '')) },
+      { label: 'Kullanan', render: (col) => { const u = (usage[o.name] || {})[col.name] || []; return u.length ? u.map((x) => x.consumer_name).join(', ') : h('span', { class: 'muted' }, '—'); } },
+      { label: '', render: (col) => h('button', { type: 'button', class: 'link', onclick: () => showImpact(o.name, col.name) }, 'Kaldırırsam?') },
+    ], o.columns), h('button', { type: 'button', class: 'link', onclick: () => showImpact(o.name) }, `${o.name} görünümünü kaldırırsam ne olur?`))),
+    impactBox,
+    c.changes.length ? section('Değişiklik geçmişi', table([{ label: 'Tarih', render: (x) => fmtDate(x.detected_at) }, { label: 'Değişiklik', key: 'kind' },
+      { label: 'Nesne', render: (x) => [x.object_name, x.column_name].filter(Boolean).join('.') }, { label: 'Eski → yeni', render: (x) => `${x.old_value || '—'} → ${x.new_value || '—'}` },
+      { label: '', render: (x) => (x.breaking ? badge('critical', 'Kırıcı') : null) }], c.changes)) : null);
+}
+
+function classSelect(id, obj, col) {
+  const sel = h('select', { 'aria-label': `${obj}.${col.name} veri sınıfı` }, Object.entries(CLASS_HELP).map(([k, l]) => h('option', { value: k, selected: col.classification === k, title: l }, badge(k).textContent)));
+  sel.addEventListener('change', async () => {
+    const note = sel.value === 'restricted' || ['personal', 'restricted'].includes(col.classification) ? await confirmDialog({ title: 'Veri sınıfı değişikliği', body: `${obj}.${col.name}: ${CLASS_HELP[sel.value]}. Denetim izine yazılır.`, confirm: 'Kaydet', input: { label: 'Not (isteğe bağlı)' } }) : '';
+    if (note === null) { sel.value = col.classification; return; }
+    try { await api('PUT', `/api/contracts/${id}/columns/${obj}/${col.name}/classification`, { classification: sel.value, note }); col.classification = sel.value; toast('Veri sınıfı kaydedildi.'); } catch (err) { sel.value = col.classification; toast(err.message, true); }
+  });
+  return sel;
+}
+
+// ------------------------------------------------------------------------------------------------ bağlantılar
+
+export async function subscriptions(main) {
+  const data = await api('GET', '/api/subscriptions');
+  mount(main, h('h1', {}, 'Bağlantılar'), h('p', { class: 'lead' }, 'Bir uygulamanın başka bir uygulamanın verisini okuduğu onaylı FDW bağlantıları.'),
+    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/yeni' }, 'Yeni bağlantı iste')),
+    table([{ label: 'Okuyan ← paylaşan', render: (s) => link(`#/baglanti/${s.id}`, `${s.consumer} ← ${s.producer}`) }, { label: 'Ortam', key: 'env' },
+      { label: 'Şema', key: 'schema_name' }, { label: 'Görünüm', key: 'objects' }, { label: 'Durum', render: (s) => badge(s.status) },
+      { label: 'Sağlık', render: (s) => badge(s.health) }, { label: 'Güncelleme', render: (s) => ago(s.updated_at) }],
+    data.items.filter((s) => s.status !== 'draft'), (s) => { location.hash = `#/baglanti/${s.id}`; }));
+}
+
+async function newRequest(kind, sid, title, body, danger) {
+  const just = await confirmDialog({ title, body, confirm: 'Talebi gönder', danger, input: { label: 'Gerekçe', required: kind === 'revoke', min: 5, minMessage: 'Kısa bir gerekçe yazın.', help: 'Onaylayanlar görür; denetim izine yazılır.' } });
+  if (just === null) return;
+  try {
+    const r = await api('POST', '/api/requests', { kind, subscription_id: Number(sid), justification: just });
+    toast(`${r.code} oluşturuldu; onay bekliyor.`);
+    location.hash = `#/talep/${r.id}`;
+  } catch (err) { toast(err.message, true); }
+}
+
+export async function subscriptionDetail(main, route) {
+  const id = route.args[0];
+  const [s, hl] = await Promise.all([api('GET', `/api/subscriptions/${id}`), api('GET', `/api/subscriptions/${id}/health`)]);
+  const spec = s.applied_spec || s.spec;
+  const canAct = owns(spec.consumer) || owns(spec.producer);
+  const live = ['active', 'broken'].includes(s.status);
+  mount(main, h('p', { class: 'small' }, link('#/baglantilar', '← Bağlantılar')),
+    h('h1', {}, `${spec.consumer} ← ${spec.producer} (${spec.env})`),
+    h('div', { class: 'row' }, badge(s.status), badge(s.health)),
+    hl.detail && hl.detail.label ? h('div', { class: 'notice bad' }, h('strong', {}, hl.detail.label), hl.detail.message ? ` — ${hl.detail.message}` : '') : null,
+    canAct && live ? h('div', { class: 'row' },
+      h('a', { class: 'btn', href: `#/yeni?modify=${id}` }, 'Sütunları değiştir'),
+      h('button', { type: 'button', onclick: () => newRequest('rotate', id, 'Kimlik bilgisini yenile', 'Yeni parola tüketici ajanında üretilir; kimse görmez. Bağlantı kesintisiz sürer.') }, 'Parolayı yenile'),
+      h('button', { type: 'button', class: 'danger', onclick: () => newRequest('revoke', id, 'Bağlantıyı kes', 'Onaylanınca önce üreticide erişim kapanır (okuma anında durur), sonra tüketicideki tanımlar kaldırılır.', true) }, 'Bağlantıyı kes')) : null,
+    h('div', { class: 'grid two' },
+      section('Tanım', kv([['Paylaşım şeması', spec.schema], ['Yerel şema', spec.local_schema], ['Okuyucu roller', (spec.reader_roles || []).join(', ')],
+        ['Amaç', spec.purpose], ['Kimlik doğrulama', spec.auth === 'cert' ? 'Kurum sertifikası' : 'SCRAM (parola tüketicide üretilir)'],
+        ['Parola yenileme', fmtDate(hl.credential_rotated_at)], ['Bağlantı sınırı', spec.connection_limit]]),
+      h('h3', {}, 'Seçilen sütunlar'), h('ul', { class: 'plain' }, Object.entries(spec.selection || {}).map(([o, cols]) => h('li', {}, h('strong', {}, o), `: ${cols.join(', ')}`)))),
+      section('Sağlık ve sapma', hl.drift.length ? h('div', { class: 'stack' }, hl.drift.map((d) => h('div', { class: `notice ${{ error: 'bad', warning: 'warn' }[d.severity] || 'info'}` }, d.message)))
+        : h('div', { class: 'notice ok' }, live ? 'Onaylı tanım ile veritabanlarındaki durum aynı.' : 'Bağlantı etkin değil.'),
+      h('h3', {}, 'Son yoklamalar'), table([{ label: 'Zaman', render: (p) => fmtDate(p.at) }, { label: 'Sonuç', render: (p) => badge(p.ok ? 'ok' : 'down') },
+        { label: 'Süre', render: (p) => (p.latency_ms != null ? `${p.latency_ms} ms` : '—') }, { label: 'Hata', render: (p) => p.error_class || '' }], hl.probes.slice(0, 10)))),
+    section('Talepler', table([{ label: 'Talep', render: (r) => link(`#/talep/${r.id}`, `T-${r.id}`) }, { label: 'Tür', key: 'kind' },
+      { label: 'Durum', render: (r) => badge(r.status) }, { label: 'Açan', key: 'requested_by' }, { label: 'Tarih', render: (r) => fmtDate(r.created_at) }], s.requests)));
+  const op = route.query.get('islem');
+  if (op === 'rotate' && canAct && live) newRequest('rotate', id, 'Kimlik bilgisini yenile', 'Yeni parola tüketici ajanında üretilir.');
+  if (op === 'revoke' && canAct && live) newRequest('revoke', id, 'Bağlantıyı kes', 'Önce üreticide erişim kapanır.', true);
+}
+
+// ------------------------------------------------------------------------------------------------ sihirbaz
+
+const STEPS = ['Uygulamalar', 'Paylaşım', 'Sütunlar', 'Amaç', 'Önizleme'];
+
+export async function wizard(main, route) {
+  const [appsData, envs] = await Promise.all([api('GET', '/api/apps'), api('GET', '/api/environments')]);
+  const names = Object.fromEntries(appsData.items.map((a) => [a.key, a.name]));
+  const w = { step: 0, kind: 'create', spec: { env: route.query.get('env') || envs.items.at(-1)?.key, consumer: '', producer: route.query.get('producer') || '', schema: route.query.get('schema') || '', selection: {}, purpose: '' }, contract: null, sid: null };
+  const modify = route.query.get('modify');
+  if (modify) {
+    const s = await api('GET', `/api/subscriptions/${modify}`);
+    const spec = s.applied_spec || s.spec;
+    Object.assign(w, { kind: 'modify', sid: Number(modify), step: 2 });
+    w.spec = JSON.parse(JSON.stringify(spec));
+  }
+  const body = h('div');
+  const steps = h('ol', { class: 'wizard-steps', 'aria-label': 'Adımlar' });
+  const draw = async () => {
+    mount(steps, STEPS.map((t, i) => h('li', { 'aria-current': i === w.step ? 'step' : null, class: i < w.step ? 'done' : null }, `${i + 1}. ${t}`)));
+    mount(body, loading());
+    try { await [stepApps, stepContract, stepColumns, stepPurpose, stepPreview][w.step](); } catch (err) { mount(body, errorBox(err)); }
+    body.querySelector('select, input, textarea, button.primary')?.focus();
+  };
+  const nav = (canNext, nextLabel = 'İleri') => h('div', { class: 'row' },
+    w.step > (w.kind === 'modify' ? 2 : 0) ? h('button', { type: 'button', onclick: () => { w.step -= 1; draw(); } }, 'Geri') : null,
+    h('button', { type: 'submit', class: 'primary', disabled: !canNext }, nextLabel));
+  const form = (children, onNext) => h('form', { class: 'panel', onsubmit: (e) => { e.preventDefault(); onNext(); } }, children);
+
+  async function stepApps() {
+    const env = h('select', {}, envs.items.map((e) => h('option', { value: e.key, selected: e.key === w.spec.env }, e.name)));
+    const mineFirst = [...appsData.items].sort((a, b) => Number(owns(b.key)) - Number(owns(a.key)));
+    const cons = h('select', { required: true }, h('option', { value: '' }, 'Seçin'), mineFirst.map((a) => h('option', { value: a.key, selected: a.key === w.spec.consumer }, a.name)));
+    const prod = h('select', { required: true }, h('option', { value: '' }, 'Seçin'), appsData.items.map((a) => h('option', { value: a.key, selected: a.key === w.spec.producer }, a.name)));
+    const msg = h('div');
+    mount(body, form([h('h2', {}, 'Hangi uygulama, kimin verisini okuyacak?'),
+      field('Ortam', env, 'Test bağlantısı yalnız test verisini okur; ortamlar karışmaz.'),
+      field('Veriyi okuyacak uygulama (tüketici)', cons), field('Veriyi paylaşan uygulama (üretici)', prod), msg, nav(true)], () => {
+      if (!cons.value || !prod.value) { mount(msg, errorBox({ message: 'İki uygulamayı da seçin.' })); return; }
+      if (cons.value === prod.value) { mount(msg, errorBox({ message: 'Uygulama kendi verisini FDW ile okumaz; aynı veritabanında zaten erişebilir.' })); return; }
+      Object.assign(w.spec, { env: env.value, consumer: cons.value, producer: prod.value });
+      w.step = 1; draw();
+    }));
+  }
+
+  async function stepContract() {
+    const data = await api('GET', `/api/contracts?app=${encodeURIComponent(w.spec.producer)}&env=${encodeURIComponent(w.spec.env)}`);
+    const live = data.items.filter((c) => c.status === 'published');
+    if (!live.length) {
+      mount(body, h('div', { class: 'panel' }, h('div', { class: 'notice warn' }, `${names[w.spec.producer] || w.spec.producer} bu ortamda henüz paylaşım yayınlamıyor. Üretici ajanı katalog gönderdiğinde burada görünür.`), nav(false)));
+      body.querySelector('button')?.addEventListener('click', () => { w.step = 0; draw(); });
+      return;
+    }
+    const pick = h('fieldset', {}, h('legend', {}, 'Paylaşım şeması'), live.map((c, i) => h('label', { class: 'check' },
+      h('input', { type: 'radio', name: 'schema', value: c.schema, checked: c.schema === w.spec.schema || (!w.spec.schema && i === 0) }),
+      h('span', {}, h('strong', {}, c.schema), ` — ${c.objects} görünüm, ${c.columns} sütun`))));
+    mount(body, form([h('h2', {}, `${names[w.spec.producer]} hangi paylaşımı sunuyor?`), pick, nav(true)], () => {
+      const v = pick.querySelector('input:checked')?.value;
+      if (v !== w.spec.schema) w.spec.selection = {};
+      w.spec.schema = v; w.step = 2; draw();
+    }));
+  }
+
+  async function stepColumns() {
+    const list = await api('GET', `/api/contracts?app=${encodeURIComponent(w.spec.producer)}&env=${encodeURIComponent(w.spec.env)}`);
+    const summary = list.items.find((c) => c.schema === w.spec.schema);
+    if (!summary) throw new Error('Sözleşme bulunamadı.');
+    w.contract = await api('GET', `/api/contracts/${summary.id}`);
+    const msg = h('div');
+    const boxes = w.contract.content.objects.map((o) => h('fieldset', {}, h('legend', {}, `${o.name}${o.description ? ` — ${o.description}` : ''}`),
+      h('div', { class: 'cols' }, o.columns.map((c) => h('label', { class: 'check' },
+        h('input', { type: 'checkbox', 'data-obj': o.name, value: c.name, disabled: c.classification === 'restricted', checked: (w.spec.selection[o.name] || []).includes(c.name) }),
+        h('span', {}, c.name, ' ', c.classification !== 'internal' ? badge(c.classification) : null, c.description ? h('span', { class: 'small muted' }, ` ${c.description}`) : null))))));
+    mount(body, form([h('h2', {}, 'Hangi sütunlar gerekli?'),
+      h('p', { class: 'muted' }, 'Yalnız işinizin gerektirdiği sütunları seçin. Kişisel veri güvenlik onayı ister; kısıtlı sütun paylaşılamaz. Seçmediğiniz sütun tüketicide hiç görünmez.'),
+      boxes, msg, nav(true)], () => {
+      const sel = {};
+      for (const cb of body.querySelectorAll('input[type=checkbox]:checked')) (sel[cb.dataset.obj] ||= []).push(cb.value);
+      if (!Object.keys(sel).length) { mount(msg, errorBox({ message: 'En az bir sütun seçin.' })); return; }
+      w.spec.selection = sel; w.step = 3; draw();
+    }));
+  }
+
+  async function stepPurpose() {
+    const purpose = h('textarea', { required: true, maxlength: 1000, value: w.spec.purpose || '' });
+    const isEvren = appsData.items.find((a) => a.key === w.spec.producer)?.adapter === 'evren';
+    const classes = h('input', { type: 'text', value: (w.spec.scope?.classes || []).join(', '), placeholder: 'cmdb_ci_server, cmdb_ci_database' });
+    const just = h('textarea', { maxlength: 2000, value: w.justification || '' });
+    mount(body, form([h('h2', {}, 'Neden gerekli?'),
+      field('Amaç', purpose, 'Onaylayanlar bunu okur; kişisel veride zorunludur (KVKK amaçla sınırlılık). Ör. "Risk kaydında etkilenen sunucuyu göstermek".'),
+      isEvren ? field('Satır kapsamı: CI sınıfları (isteğe bağlı)', classes, 'Boş bırakılırsa bütün sınıflar. Evren aracı uygular.') : null,
+      field('Gerekçe / talep notu (isteğe bağlı)', just, 'Ör. değişiklik kaydı numarası.'), nav(true, 'Önizle')], () => {
+      w.spec.purpose = purpose.value.trim();
+      if (isEvren) {
+        const cl = classes.value.split(',').map((x) => x.trim()).filter(Boolean);
+        w.spec.scope = cl.length ? { ...(w.spec.scope || {}), classes: cl } : Object.fromEntries(Object.entries(w.spec.scope || {}).filter(([k]) => k !== 'classes'));
+      }
+      w.justification = just.value.trim(); w.step = 4; draw();
+    }));
+  }
+
+  async function stepPreview() {
+    const payload = { kind: w.kind, spec: w.spec, ...(w.sid ? { subscription_id: w.sid } : {}) };
+    const p = await api('POST', '/api/requests/preview', payload);
+    const errors = p.issues.filter((i) => i.severity === 'error');
+    const warns = p.issues.filter((i) => i.severity !== 'error');
+    const ex = p.explanation || {};
+    const msg = h('div');
+    mount(body, form([h('h2', {}, `Önizleme: ${p.kind_label}`),
+      errors.length ? h('div', { class: 'notice bad', role: 'alert' }, h('strong', {}, 'Gönderilmeden önce düzeltilmeli:'), h('ul', { class: 'plain' }, errors.map((i) => h('li', {}, i.message)))) : null,
+      warns.length ? h('div', { class: 'notice warn' }, h('ul', { class: 'plain' }, warns.map((i) => h('li', {}, i.message)))) : null,
+      ex.summary ? section('Sade özet', h('ul', { class: 'plain' }, ex.summary.map((s) => h('li', {}, s)))) : null,
+      ex.plan ? section('Ne olacak?', ex.plan.phases.map((ph) => h('div', {}, h('h3', {}, ph.title), h('ol', { class: 'steps' }, ph.steps.map((s) => h('li', {}, s))))),
+        ex.plan.notes.length ? h('div', { class: 'notice' }, ex.plan.notes.join(' ')) : null) : null,
+      ex.sql ? h('details', { class: 'panel' }, h('summary', {}, 'Ajanların çalıştıracağı SQL (teknik)'),
+        h('p', { class: 'small muted' }, 'Orkestratör SQL göndermez; ajanlar bu SQL\'i kendi şablonlarından üretir. Parola yerine yer tutucu gösterilir.'),
+        ex.sql.map((s) => h('div', {}, h('h3', {}, s.title), code(s.statements.join(';\n') + ';')))) : null,
+      section('Gerekecek onaylar', p.approvals.length ? h('ul', { class: 'plain' }, p.approvals.map((a) => h('li', {}, h('strong', {}, a.label), a.reason ? ` — ${a.reason}` : '')))
+        : h('p', {}, 'Ek onay gerekmiyor.'), h('p', { class: 'small muted' }, 'Talebi açan kişi onaylayamaz (dört göz).')),
+      msg, nav(!errors.length && p.ok, 'Talebi gönder')], async () => {
+      try {
+        const r = await api('POST', '/api/requests', { ...payload, justification: w.justification || '' });
+        toast(`${r.code} oluşturuldu; onaylayanlara düştü.`);
+        location.hash = `#/talep/${r.id}`;
+      } catch (err) { mount(msg, errorBox(err)); }
+    }));
+  }
+
+  mount(main, h('h1', {}, w.kind === 'modify' ? 'Bağlantı değişikliği' : 'Yeni veri bağlantısı'),
+    h('p', { class: 'lead' }, 'Adım adım: kim kimin verisini okuyacak, hangi sütunlar, neden. Sonunda ne olacağını sade dille ve SQL olarak görürsünüz; onaydan sonra ajanlar uygular. DBA gerekmez.'),
+    steps, body);
+  await draw();
+}
+
+// ------------------------------------------------------------------------------------------------ talepler
+
+const REQ_COLS = [
+  { label: 'Talep', render: (r) => link(`#/talep/${r.id}`, r.code || `T-${r.id}`) }, { label: 'Tür', render: (r) => r.kind_label || r.kind },
+  { label: 'Bağlantı', render: (r) => `${r.consumer} ← ${r.producer} (${r.env})` }, { label: 'Durum', render: (r) => badge(r.status, r.status_label) },
+  { label: 'Açan', render: (r) => r.requested_by_name || r.requested_by }, { label: 'Tarih', render: (r) => fmtDate(r.created_at) },
+];
+
+export async function requestsView(main, route) {
+  const status = route.query.get('durum') || 'open';
+  const data = await api('GET', `/api/requests?status=${encodeURIComponent(status)}`);
+  const tabs = [['open', 'Açık'], ['done', 'Tamamlanan'], ['failed', 'Başarısız'], ['rejected', 'Reddedilen']];
+  mount(main, h('h1', {}, 'Talepler'), h('div', { class: 'row' }, tabs.map(([k, l]) => h('a', { class: k === status ? 'btn primary' : 'btn', href: `#/talepler?durum=${k}` }, l))),
+    h('p'), table(REQ_COLS, data.items, (r) => { location.hash = `#/talep/${r.id}`; }));
+}
+
+export async function inboxView(main) {
+  const data = await api('GET', '/api/inbox');
+  mount(main, h('h1', {}, 'Onay kutusu'), h('p', { class: 'lead' }, 'Sahip olduğunuz uygulamalar ya da güvenlik onaylayıcısı sıfatınızla kararınızı bekleyen talepler.'),
+    data.items.length ? table(REQ_COLS, data.items, (r) => { location.hash = `#/talep/${r.id}`; }) : h('div', { class: 'notice ok' }, 'Kararınızı bekleyen talep yok.'));
+}
+
+export async function requestDetail(main, route) {
+  const rid = route.args[0];
+  const r = await api('GET', `/api/requests/${rid}`);
+  const ex = r.explanation || {};
+  const reload = () => requestDetail(main, route);
+  const decide = async (verdict) => {
+    const comment = await confirmDialog({ title: verdict === 'approve' ? 'Onayla' : 'Reddet', body: verdict === 'approve' ? `${r.my_capacities.length > 1 ? 'Sahip olduğunuz bütün sıfatlarla' : 'Sıfatınızla'} onaylıyorsunuz. Onaydan sonra ajanlar uygular.` : 'Talep eden gerekçeyi görür.',
+      confirm: verdict === 'approve' ? 'Onayla' : 'Reddet', danger: verdict !== 'approve', input: { label: 'Yorum', required: verdict !== 'approve', min: 5, minMessage: 'Ret gerekçesi yazın.' } });
+    if (comment === null) return;
+    try { const d = await api('POST', `/api/requests/${rid}/decision`, { verdict, comment }); toast(d.status === 'applying' ? 'Onaylandı; ajanlar uyguluyor.' : d.status === 'approved' ? `Onaylandı; ${(d.waiting || []).join(' ve ')} ajanı bekleniyor (ajan bağlanınca uygulama kendiliğinden başlar).` : 'Karar kaydedildi.'); reload(); } catch (err) { toast(err.message, true); }
+  };
+  const act = async (path, okText, dialog) => {
+    let body = {};
+    if (dialog) { const reason = await confirmDialog(dialog); if (reason === null) return; body = { reason: typeof reason === 'string' ? reason : '' }; }
+    try { await api('POST', `/api/requests/${rid}/${path}`, path === 'cancel' ? body : undefined); toast(okText); reload(); } catch (err) { toast(err.message, true); }
+  };
+  mount(main, h('p', { class: 'small' }, link('#/talepler', '← Talepler')),
+    h('h1', {}, `${r.code}: ${r.kind_label}`),
+    h('div', { class: 'row' }, badge(r.status, r.status_label), r.production ? badge('warning', 'Üretim') : null, r.personal ? badge('personal') : null, r.emergency ? badge('critical', 'Acil') : null,
+      h('span', { class: 'small muted' }, `${r.requested_by_name} · ${fmtDate(r.created_at)}`)),
+    r.error ? h('div', { class: 'notice bad', role: 'alert' }, h('strong', {}, `${r.error.phase_index + 1}. aşamada durdu: ${r.error.label}`), r.error.message ? h('div', { class: 'small' }, r.error.message) : null) : null,
+    h('div', { class: 'row' },
+      r.can_approve ? h('button', { type: 'button', class: 'primary', onclick: () => decide('approve') }, 'Onayla') : null,
+      r.can_decide ? h('button', { type: 'button', class: 'danger', onclick: () => decide('reject') }, 'Reddet') : null,
+      r.can_retry ? h('button', { type: 'button', onclick: () => act('retry', 'Yeniden deneniyor.') }, 'Yeniden dene') : null,
+      r.status === 'approved' && r.can_cancel ? h('button', { type: 'button', onclick: () => act('apply', 'Uygulama denendi.') }, 'Şimdi uygula') : null,
+      r.can_cancel ? h('button', { type: 'button', onclick: () => act('cancel', 'Talep geri çekildi.', { title: 'Talebi geri çek', confirm: 'Geri çek', input: { label: 'Neden (isteğe bağlı)' } }) }, 'Geri çek') : null,
+      r.subscription_id ? link(`#/baglanti/${r.subscription_id}`, 'Bağlantıyı aç') : null),
+    h('div', { class: 'grid two' },
+      section('Özet', ex.summary ? h('ul', { class: 'plain' }, ex.summary.map((s) => h('li', {}, s))) : null, r.justification ? kv([['Gerekçe', r.justification]]) : null),
+      section('Onaylar', h('ul', { class: 'plain' }, r.needed.map((n) => h('li', {}, n.done ? '✓ ' : '○ ', h('strong', {}, n.label), n.reason ? h('span', { class: 'small muted' }, ` — ${n.reason}`) : null))),
+        r.approvals.length ? table([{ label: 'Kim', render: (a) => h('span', {}, a.display_name, a.is_demo ? ' ' : '', a.is_demo ? badge('warning', 'demo') : null) }, { label: 'Sıfat', key: 'capacity_label' },
+          { label: 'Karar', render: (a) => badge(a.verdict === 'approve' ? 'ok' : 'down', a.verdict === 'approve' ? 'Onay' : 'Ret') }, { label: 'Yorum', key: 'comment' }, { label: 'Zaman', render: (a) => fmtDate(a.decided_at) }], r.approvals) : h('p', { class: 'muted' }, 'Henüz karar yok.'),
+        r.distinct_approvers ? h('p', { class: 'small muted' }, 'Politika: her sıfat ayrı kişiden.') : null)),
+    r.jobs.length ? section('Uygulama', table([{ label: 'Aşama', render: (j) => `${j.phase_index + 1}. ${j.app} (${j.side === 'consumer' ? 'tüketici' : 'üretici'})` },
+      { label: 'Durum', render: (j) => badge(j.status) }, { label: 'Deneme', key: 'attempts' }, { label: 'Bitiş', render: (j) => fmtDate(j.finished_at) },
+      { label: 'Hata', render: (j) => (j.error_label ? h('div', {}, j.error_label, h('div', { class: 'small muted' }, j.error_message || '')) : '') }], r.jobs)) : null,
+    ex.plan ? section('Plan', ex.plan.phases.map((ph) => h('div', {}, h('h3', {}, ph.title), h('ol', { class: 'steps' }, ph.steps.map((s) => h('li', {}, s)))))) : null,
+    ex.sql ? h('details', { class: 'panel' }, h('summary', {}, 'SQL (teknik)'), ex.sql.map((s) => h('div', {}, h('h3', {}, s.title), code(s.statements.join(';\n') + ';')))) : null,
+    section('Zaman çizelgesi', h('ul', { class: 'timeline' }, r.timeline.map((t) => h('li', {}, t.summary, h('div', { class: 'small muted' }, `${fmtDate(t.at)} · ${t.actor}`))))));
+}
+
+// ------------------------------------------------------------------------------------------------ denetim izi, yönetim
+
+export async function auditView(main, route) {
+  const type = route.query.get('tur') || '';
+  const data = await api('GET', `/api/audit?limit=200${type ? `&object_type=${encodeURIComponent(type)}` : ''}`);
+  const result = h('div');
+  const types = [['', 'Tümü'], ['request', 'Talepler'], ['subscription', 'Bağlantılar'], ['agent', 'Ajanlar'], ['user', 'Kullanıcılar'], ['contract', 'Sözleşmeler'], ['suggestion', 'Öneriler']];
+  mount(main, h('h1', {}, 'Denetim izi'), h('p', { class: 'lead' }, 'Her yazma işlemi zincirli bir kayda düşer; kayıtlar değiştirilemez ve silinemez. Zincirin bozulmadığını doğrulayabilirsiniz.'),
+    h('div', { class: 'row' }, types.map(([k, l]) => h('a', { class: k === type ? 'btn primary' : 'btn', href: `#/denetim${k ? `?tur=${k}` : ''}` }, l)),
+      h('button', { type: 'button', onclick: async () => {
+        try { const v = await api('GET', '/api/audit/verify'); mount(result, h('div', { class: `notice ${v.ok ? 'ok' : 'bad'}`, role: 'status' }, v.ok ? `Zincir sağlam: ${v.count} kayıt doğrulandı.` : `Zincir ${v.broken_at} numaralı kayıtta bozulmuş! Güvenlik ekibine bildirin.`)); } catch (err) { toast(err.message, true); }
+      } }, 'Zinciri doğrula')), result,
+    table([{ label: 'Zaman', render: (e) => fmtDate(e.at) }, { label: 'Kim', key: 'actor' }, { label: 'İşlem', key: 'action_label' },
+      { label: 'Açıklama', key: 'summary' }, { label: 'Nesne', render: (e) => (e.object_type === 'request' ? link(`#/talep/${e.object_id}`, `T-${e.object_id}`) : `${e.object_type} ${e.object_id || ''}`) }], data.items));
+}
+
+export async function adminView(main) {
+  const [users, apps, pol] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/apps'), api('GET', '/api/policy')]);
+  const out = h('div');
+  const uname = h('input', { type: 'text', required: true, pattern: '[a-z0-9][a-z0-9._-]{2,63}', placeholder: 'ad.soyad' });
+  const dname = h('input', { type: 'text', required: true, maxlength: 120 });
+  const roles = h('fieldset', {}, h('legend', {}, 'Roller'), Object.entries(users.roles).map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: k }), l)));
+  const ownsBox = h('fieldset', {}, h('legend', {}, 'Sahibi olduğu uygulamalar'), apps.items.map((a) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: a.key }), a.name)));
+  mount(main, h('h1', {}, 'Yönetim'),
+    section('Kullanıcılar', table([{ label: 'Kullanıcı', render: (u) => h('span', {}, u.display_name, ' ', h('span', { class: 'small muted' }, u.username), u.is_demo ? ' ' : '', u.is_demo ? badge('warning', 'demo') : null) },
+      { label: 'Roller', render: (u) => (u.roles || []).map((r) => users.roles[r] || r).join(', ') || '—' }, { label: 'Sahiplik', render: (u) => (u.owns || []).join(', ') || '—' },
+      { label: 'Durum', render: (u) => (u.disabled ? badge('revoked', 'Kapalı') : u.must_change_password ? badge('pending', 'Parola değişecek') : badge('active')) },
+      { label: 'Son giriş', render: (u) => ago(u.last_login_at) },
+      { label: '', render: (u) => (u.username === state.user.username ? null : h('div', { class: 'row' },
+        h('button', { type: 'button', onclick: async () => {
+          if (!(await confirmDialog({ title: 'Parola sıfırla', body: `${u.username} için tek kullanımlık parola üretilecek; bütün oturumları kapanır.`, confirm: 'Sıfırla' }))) return;
+          try { const r = await api('POST', `/api/users/${u.username}/reset-password`); mount(out, oneTime(u.username, r.one_time_password)); } catch (err) { toast(err.message, true); }
+        } }, 'Parola sıfırla'),
+        h('button', { type: 'button', onclick: async () => {
+          try { await api('PATCH', `/api/users/${u.username}`, { disabled: !u.disabled }); toast('Kaydedildi.'); adminView(main); } catch (err) { toast(err.message, true); }
+        } }, u.disabled ? 'Aç' : 'Kapat'))) }], users.items), out),
+    section('Kullanıcı ekle', h('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', '/api/users', { username: uname.value.trim(), display_name: dname.value.trim(),
+          roles: [...roles.querySelectorAll('input:checked')].map((i) => i.value), owns: [...ownsBox.querySelectorAll('input:checked')].map((i) => i.value) });
+        await adminView(main);
+        main.querySelector('h1').after(oneTime(r.username, r.one_time_password));
+      } catch (err) { toast(err.message, true); }
+    } }, field('Kullanıcı adı', uname), field('Görünen ad', dname), roles, ownsBox, h('button', { class: 'primary', type: 'submit' }, 'Ekle'))),
+    section('Onay politikası', h('ul', { class: 'plain' }, Object.entries(pol.labels).map(([k, l]) => h('li', {}, pol.policy[k] ? '✓ ' : '○ ', l))),
+      h('p', { class: 'small muted' }, 'Ortamların karışmaması ve talep edenin onaylayamaması kapatılamaz kurallardır.')));
+}
+
+function oneTime(user, pw) {
+  return h('div', { class: 'notice warn', role: 'status' }, h('p', {}, `${user} için tek kullanımlık parola (yalnız şimdi görünür; ilk girişte değiştirilecek):`), h('div', { class: 'secret' }, pw));
+}

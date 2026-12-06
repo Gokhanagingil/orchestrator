@@ -37,6 +37,12 @@ def app_names(conn: Any) -> dict[str, str]:
     return {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM orc.app")}
 
 
+def env_name(conn: Any, key: str) -> str:
+    """Ortamın görünen adı (yoksa anahtarın kendisi)."""
+    row = conn.execute("SELECT name FROM orc.environment WHERE key = %s", (key,)).fetchone()
+    return row["name"] if row else key
+
+
 def list_apps(conn: Any) -> list[dict[str, Any]]:
     return conn.execute(
         "SELECT a.*, (SELECT coalesce(array_agg(o.username ORDER BY o.username), '{}') FROM orc.app_owner o "
@@ -234,11 +240,51 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
         if producer_side and row["schema_name"] not in seen:
             conn.execute("UPDATE orc.contract SET status = 'retired' WHERE id = %s", (row["id"],))
             summary["retired"].append(row["schema_name"])
+    summary["health"] = _ingest_health(conn, by, inst, snap.get("health"))
     total = len(summary["new"]) + len(summary["changed"]) + len(summary["retired"])
     audit.record(conn, by, "catalog_ingested", "instance", instance_id,
                  f"{inst['app']} · {inst['env']} katalogu alındı" + (f" ({total} sözleşmede değişiklik)" if total else ""),
                  {"new": summary["new"], "changed": sorted(summary["changed"]), "retired": summary["retired"]})
     return summary
+
+
+HEALTH_CODES = {"network", "auth", "tls", "pg_hba", "permission", "contract", "timeout", "internal"}
+
+
+def _ingest_health(conn: Any, by: str, inst: dict[str, Any], items: Any) -> int:
+    """Tüketici ajanının yoklamaları: sunucu + yerel şema → bağlantı. Sağlık değişirse denetim izine düşer."""
+    if not isinstance(items, list):
+        return 0
+    from .dispatch import ERROR_LABELS
+    subs = conn.execute(
+        "SELECT s.id, s.health, s.applied_spec, c.version FROM orc.subscription s JOIN orc.contract c ON c.id = s.contract_id "
+        "WHERE s.consumer_instance = %s AND s.status IN ('active', 'broken') AND s.applied_spec IS NOT NULL",
+        (inst["id"],)).fetchall()
+    by_key = {(names.server_name(s["applied_spec"]["producer"], s["version"]), s["applied_spec"].get("local_schema")): s
+              for s in subs}
+    count = 0
+    for item in items[:100]:
+        if not isinstance(item, dict):
+            continue
+        sub = by_key.get((item.get("server"), item.get("schema")))
+        if sub is None:
+            continue
+        ok = bool(item.get("ok"))
+        code = item.get("error_code") if item.get("error_code") in HEALTH_CODES else ("internal" if not ok else None)
+        message = str(item.get("message") or "")[:300]
+        latency = item.get("latency_ms") if isinstance(item.get("latency_ms"), int) else None
+        conn.execute("INSERT INTO orc.probe (subscription_id, ok, latency_ms, error_class, message) VALUES (%s, %s, %s, %s, %s)",
+                     (sub["id"], ok, latency, code, message or None))
+        health = "ok" if ok else "down"
+        detail = {} if ok else {"code": code, "label": ERROR_LABELS.get(code or "", code), "message": message}
+        conn.execute("UPDATE orc.subscription SET health = %s, health_detail = %s WHERE id = %s",
+                     (health, json.dumps(detail, ensure_ascii=False), sub["id"]))
+        if health != sub["health"]:
+            audit.record(conn, by, "health_changed", "subscription", sub["id"],
+                         f"Bağlantı {sub['id']} sağlığı: {sub['health']} → {health}"
+                         + (f" ({detail['label']})" if detail else ""), detail)
+        count += 1
+    return count
 
 
 def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column: str, classification: str,

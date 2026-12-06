@@ -31,12 +31,13 @@ def scope_text(scope: dict[str, Any]) -> str:
     return f"Satır kapsamı: {cls}; {join_tr(who) if who else 'hiçbir CI'}; {retired}."
 
 
-def summary(sub: Subscription, contract: Contract | None, producer: Instance | None, names: dict[str, str]) -> list[str]:
-    """Aboneliğin sade özeti (paragraflar). ``names``: uygulama anahtarı → görünen ad."""
+def summary(sub: Subscription, contract: Contract | None, producer: Instance | None, names: dict[str, str],
+            env_name: str | None = None) -> list[str]:
+    """Aboneliğin sade özeti (paragraflar). ``names``: uygulama anahtarı → görünen ad; ``env_name``: ortamın görünen adı."""
     cons, prod = names.get(sub.consumer, sub.consumer), names.get(sub.producer, sub.producer)
     objs = sorted(sub.selection)
     lines = [f"{cons}, {prod} uygulamasının {sub.schema} sözleşmesinden {len(objs)} görünümde "
-             f"{sub.columns_count()} sütunu salt okunur okuyacak ({sub.env} ortamı)."]
+             f"{sub.columns_count()} sütunu salt okunur okuyacak ({env_name or sub.env} ortamı)."]
     parts = [f"{o} ({', '.join(sub.selection[o][:8])}{' …' if len(sub.selection[o]) > 8 else ''})" for o in objs]
     if parts:
         lines.append("Okunacaklar: " + "; ".join(parts) + ".")

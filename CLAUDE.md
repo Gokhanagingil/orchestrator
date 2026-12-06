@@ -58,13 +58,14 @@ python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requiremen
 .venv/bin/pip install --no-deps -e .
 .venv/bin/python -m pytest                                    # birim testleri
 ORC_TEST_PG=postgresql://postgres:...@127.0.0.1:5432/postgres .venv/bin/python -m pytest   # + PostgreSQL ve gerçek postgres_fdw
-.venv/bin/python -m esm_orchestrator.tools.dev                # yerel geliştirme sunucusu (http://127.0.0.1:8095)
+ORC_DEV_PG=postgresql://postgres:...@127.0.0.1:5432/postgres .venv/bin/python -m esm_orchestrator.tools.dev   # geliştirme sunucusu (http://127.0.0.1:8095)
 .venv/bin/esm-agent --help                                    # ajan
 ```
 
 ## Tamamlanma tanımı
 
-1. Birim, PostgreSQL (gerçek `postgres_fdw`) ve tarayıcı testleri yeşil; olumsuz senaryolar da test ediliyor.
+1. Birim, PostgreSQL (gerçek `postgres_fdw`) ve tarayıcı testleri yeşil (tarayıcı testi Node + Playwright ister;
+   `tests/ui/smoke.mjs`); olumsuz senaryolar da test ediliyor.
 2. Güvenlik iş akışı yeşil (bandit, pip-audit, gitleaks).
 3. Arayüz Türkçe, klavyeyle kullanılabilir, mobilde yatay taşma yok.
 4. Kalıcı karar ADR'de; `DURUM.md` ve `docs/YOL_HARITASI.md` güncel.

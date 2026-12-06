@@ -1,7 +1,7 @@
 # Güvenlik ve tehdit modeli
 
 Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde güncellenir (CLAUDE.md). Son güncelleme:
-06.12.2026 (Adım 4: ajan API'si ve ajan).
+06.12.2026 (Adım 5–6: arayüz, öneri, sağlık ve katılım uçları).
 
 ## Korunan varlıklar
 
@@ -21,7 +21,7 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Parola deneme, kullanıcı adı keşfi | scrypt, hesap kilidi (5/15 dk), IP başına sınır, tek tip ileti, sahte doğrulama | `test_wrong_password_lockout_and_generic_message`, `test_rate_limit_per_ip` |
 | Oturum çalma, sabitleme | HttpOnly + Secure + `__Host-` + SameSite=Strict; girişte ve parola değişiminde yeni belirteç; boşta/toplam süre | `test_login_cookie_csrf_and_origin`, `test_admin_creates_user_who_must_change_password` |
 | CSRF | SameSite=Strict + türetilmiş başlık belirteci + Origin / Sec-Fetch-Site denetimi | `test_login_cookie_csrf_and_origin` |
-| XSS | CSP `script-src 'self'`, satır içi betik/stil yok, arayüzde `innerHTML` yasak (Adım 5 testleri) | `test_health_and_security_headers` |
+| XSS | CSP `script-src 'self'`; arayüz DOM'u yalnız `createElement`/`textContent` ile kurar; `innerHTML`, `eval`, satır içi betik/stil/olay özniteliği ve dış kaynak yok (statik denetim); sunucu verisi asla HTML olarak yorumlanmaz | `test_health_and_security_headers`, `test_ui_has_no_html_sinks_or_inline_code`, `test_browser_smoke` (konsol/CSP hatası yok) |
 | Yetki aşımı (yatay/dikey) | Her uçta rol ve uygulama sahipliği denetimi; talep eden onaylayamaz; sınıfı yalnız üretici sahibi değiştirir | `test_viewer_permissions`, `test_four_eyes_flow_with_demo_approver`, `test_catalog_contracts_and_classification` |
 | Onay atlatma, yarış | Talep anında plan/açıklama/gereksinim donar; bağlantı başına tek açık talep (veritabanı dizini); kişi başına tek karar | `test_four_eyes_flow_with_demo_approver`, `test_distinct_approvers_policy_keeps_request_pending` |
 | Denetim izinin değiştirilmesi | Tetikleyiciyle yalnız eklenir; hash zinciri; `esm-orchestrator audit verify` | `test_audit_chain_detects_tampering`, `test_audit_and_approval_are_append_only` |
@@ -45,6 +45,19 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Ajanın gereğinden yetkili olması | Kurulum betikleri: tüketicide süper kullanıcı değil, üreticide yalnız `CREATEROLE` + şemada yetki verme hakkı; `esm-agent check` süper kullanıcıyı uyarır | `test_bootstrap_sql_is_least_privilege`, uçtan uca testler bu betiklerle |
 | Ajan yerel durumunun okunması | SQLite dosyası 0600, dizin 0700; sır dosyaları başkalarınca okunabiliyorsa ajan açılmaz | `test_config_rejects_readable_secret_plain_http_and_bad_roles` |
 | Kesmenin gecikmesi | Üretici aşaması yetkiyi kaldırır: açık FDW bağlantısı bir sonraki sorguda okuyamaz | `test_generic_producer_full_lifecycle` |
+
+## Tehditler ve önlemler (arayüz, öneri ve katılım uçları, ADR-0009)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Arayüzde betik enjeksiyonu (sütun adı, açıklama, öneri metni üretici veritabanından gelir) | Bütün metinler `textContent`; şablon/HTML birleştirme yok; CSP; tarayıcı testinde konsol ve sayfa hatası izlenir | `test_ui_has_no_html_sinks_or_inline_code`, `test_browser_smoke` |
+| Talep edenin kendi talebini arayüzden onaylaması | Onay düğmesi sunucunun `can_approve` bilgisine göre; sunucu ayrıca reddeder | `test_browser_smoke`, `test_four_eyes_flow_with_demo_approver` |
+| Önerinin yetkisiz kapatılması (uyarının susturulması) | Platform önerisini yalnız yönetici, uygulama önerisini o uygulamanın sahibi kapatır; gerekçe zorunlu; denetim izine düşer | `test_dismiss_needs_reason_stays_dismissed_and_is_audited` |
+| Önerinin kendiliğinden değişiklik yapması | Öneri yalnız sihirbazı doldurur; değişiklik dört gözlü talepten geçer | tasarım (ADR-0009); `test_new_and_removed_columns_drive_suggestions_and_impact` |
+| Sağlık yoklamasıyla iş verisinin orkestratöre gitmesi | Yoklama `SELECT 1 … LIMIT 1`; yalnız başarı/süre/hata sınıfı; ileti 300 karakter; yönetilmeyen sunucu yok sayılır | `test_generic_producer_full_lifecycle`, `test_health_ingest_maps_probe_to_subscription` |
+| Katılım analizinde betik enjeksiyonu (rol/şema adı kurulum betiğine girer) | Rol, şema, ortam ve uygulama anahtarları ad doğrulamasından geçer; ayrılmış rol reddedilir; betikte sır yok | `test_onboarding_analysis_blockers_artifacts_and_save` |
+| Eski görüntüyle yanlış alarm ya da gözden kaçan kırılma | Sapma yalnız bağlantının son değişikliğinden sonraki görüntüyle; sözleşme kırılması görüntüden bağımsız | `test_generic_producer_full_lifecycle`, `test_new_and_removed_columns_drive_suggestions_and_impact` |
+| Oturumsuz arayüz | Bütün `/api` uçları oturum ister; ilk açılışta oturum yoksa yalnız giriş ekranı | `test_browser_smoke` |
 
 ## Bilinen sınırlar (YOL_HARITASI'nda)
 

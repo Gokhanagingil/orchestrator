@@ -177,7 +177,7 @@ def prepare(conn: Any, who: Actor, kind: str, *, spec: dict[str, Any] | None = N
     names_ = catalog.app_names(conn)
     if draft.plan is not None:
         draft.explanation = {
-            "summary": explain.summary(sub, contract, producer, names_),
+            "summary": explain.summary(sub, contract, producer, names_, catalog.env_name(conn, sub.env)),
             "plan": explain.plan_text(draft.plan, names_),
             "sql": [{"title": explain.phase_title(i, ph, names_), "app": ph.app,
                      "statements": [s for op in ph.ops for s in sqlgen.preview(op)]}
@@ -232,7 +232,7 @@ def submit(conn: Any, who: Actor, draft: Draft, *, justification: str = "", exte
     names_ = catalog.app_names(conn)
     audit.record(conn, who.username, "request_created", "request", rid,
                  f"T-{rid}: {plan.KIND_LABELS[draft.kind]} — {names_.get(sub.consumer, sub.consumer)} ← "
-                 f"{names_.get(sub.producer, sub.producer)} ({sub.env})",
+                 f"{names_.get(sub.producer, sub.producer)} ({catalog.env_name(conn, sub.env)})",
                  {"subscription_id": sub_id, "kind": draft.kind, "needed": req.needed, "emergency": draft.emergency})
     return rid
 
@@ -303,7 +303,7 @@ def decide(conn: Any, who: Actor, rid: int, verdict: str, comment: str = "") -> 
         started = dispatch.start(conn, rid, who.username)
         status = "applying" if started == "applying" else "approved"
         if started != "applying":
-            return {"status": status, "filled": fill, "missing": [], "waiting": started.split(":", 1)[1]}
+            return {"status": status, "filled": fill, "missing": [], "waiting": started.split(":", 1)[1].split(",")}
     else:
         audit.record(conn, who.username, "approval_given", "request", rid,
                      f"T-{rid}: {labels} onayı verildi; bekleyen: "

@@ -17,6 +17,8 @@ GENESIS = "0" * 64
 _SENSITIVE = re.compile(r"pass|parola|sifre|şifre|secret|token|verifier|private|cookie|csrf|sslkey", re.I)
 
 ACTION_LABELS = {
+    "onboarding_saved": "Katılım analizi kaydedildi", "suggestion_accepted": "Öneri kabul edildi",
+    "suggestion_dismissed": "Öneri kapatıldı", "health_changed": "Bağlantı sağlığı değişti",
     "login": "Giriş", "login_failed": "Hatalı giriş", "logout": "Çıkış", "password_changed": "Parola değişti",
     "password_reset": "Parola sıfırlandı", "user_created": "Kullanıcı eklendi", "user_updated": "Kullanıcı güncellendi",
     "app_created": "Uygulama eklendi", "app_updated": "Uygulama güncellendi", "instance_saved": "Veritabanı kaydedildi",

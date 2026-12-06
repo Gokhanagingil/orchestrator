@@ -9,6 +9,7 @@ Veriler sentetiktir.
 from __future__ import annotations
 
 import dataclasses
+import json
 import secrets
 import sys
 import textwrap
@@ -312,6 +313,45 @@ def test_generic_producer_full_lifecycle(world):
     # Sır orkestratöre hiç uğramadı: tüketicideki parola orkestratör veritabanının hiçbir satırında yok.
     pw1 = mapping_password(dbs["itsm"], "esm_grc_v1", roles["itsm_reader"])
     assert len(pw1) >= 32 and pw1 not in orchestrator_text(w["orc_db"])
+
+    # Sağlık: tüketici ajanı katalogla birlikte yoklar; satır değil yalnız başarı/süre gider. Bağlantıdan önceki
+    # (eski) üretici görüntüsü sapma için kullanılmaz: yanlış "rol yok" alarmı vermez.
+    stale = w["admin"].get(f"/api/subscriptions/{sub_id}/health").json()
+    assert [d["code"] for d in stale["drift"]] == ["no_snapshot"] and stale["drift"][0]["severity"] == "info"
+    itsm.once(catalog=True)
+    grc.once(catalog=True)
+    health = w["admin"].get(f"/api/subscriptions/{sub_id}/health").json()
+    assert health["health"] == "ok" and health["probes"][0]["ok"] is True and health["drift"] == []
+    # Biri üreticide yetkiyi elle kaldırırsa: yoklama düşer, öneri kritik olur, sapma görünür, denetim izine yazılır.
+    # (Süper kullanıcının REVOKE'u nesne sahibi adına çalışır; ajanın verdiği yetki ancak veren rolle kalkar.)
+    with psycopg.connect(db_url(dbs["grc"])) as c:
+        grantor = c.execute("SELECT DISTINCT grantor FROM information_schema.column_privileges "
+                            "WHERE grantee = 'esm_share_itsm' AND table_schema = 'grc_share_v1'").fetchone()[0]
+
+    def as_grantor(stmt: str) -> None:
+        with psycopg.connect(db_url(dbs["grc"]), autocommit=True) as c:
+            c.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(grantor)))
+            c.execute(stmt)
+
+    as_grantor("REVOKE SELECT (risk_id, title, severity) ON grc_share_v1.risk FROM esm_share_itsm")
+    itsm.once(catalog=True)
+    grc.once(catalog=True)
+    health = w["admin"].get(f"/api/subscriptions/{sub_id}/health").json()
+    assert health["health"] == "down" and health["probes"][0]["ok"] is False
+    assert health["detail"]["code"] and "R-1" not in json.dumps(health, ensure_ascii=False)
+    assert any("yetki" in d["message"].lower() or "grant" in d["message"].lower() for d in health["drift"]), health
+    top = w["admin"].get("/api/suggestions").json()["items"]
+    kinds = {s["kind"]: s for s in top if s["subscription_id"] == sub_id}
+    assert kinds["health"]["severity"] == "critical" and "drift" in kinds
+    assert w["admin"].get("/api/overview").json()["subscriptions"]["problem"] == 1
+    audit_rows = w["admin"].get("/api/audit", params={"object_type": "subscription"}).json()["items"]
+    assert any(a["action"] == "health_changed" and "ok → down" in a["summary"] for a in audit_rows)
+    as_grantor("GRANT SELECT (risk_id, title, severity) ON grc_share_v1.risk TO esm_share_itsm")
+    itsm.once(catalog=True)
+    grc.once(catalog=True)
+    assert w["admin"].get(f"/api/subscriptions/{sub_id}/health").json()["health"] == "ok"
+    resolved = w["admin"].get("/api/suggestions", params={"status": "resolved"}).json()["items"]
+    assert {"health", "drift"} <= {s["kind"] for s in resolved if s["subscription_id"] == sub_id}
 
     # Değişiklik: severity çıkar, status girer. Önce üretici yeni sütunu açar, tüketici eşitlenir, sonra eski kapanır.
     spec2 = {**spec, "selection": {"risk": ["risk_id", "title", "status"]}}

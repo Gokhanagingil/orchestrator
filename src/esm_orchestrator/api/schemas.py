@@ -110,3 +110,24 @@ class DecisionIn(Strict):
 
 class CancelIn(Strict):
     reason: str = Field(default="", max_length=500)
+
+
+class SuggestionDecisionIn(Strict):
+    verdict: Literal["accepted", "dismissed"]
+    note: str = Field(default="", max_length=1000)
+
+
+class OnboardingIn(Strict):
+    """Yeni uygulamanın katılım soruları. Bilinmeyenler boş bırakılır; analiz "bilinmiyor" diye işaretler."""
+    key: str = Field(pattern=APP)
+    name: str = Field(default="", max_length=120)
+    roles: list[Literal["consumer", "producer"]] = Field(min_length=1, max_length=2)
+    envs: list[str] = Field(default_factory=lambda: ["test", "uretim"], max_length=6)
+    db_name: str | None = Field(default=None, pattern=IDENT)
+    pg_version: int | None = Field(default=None, ge=9, le=40)
+    app_role_superuser: bool | None = None
+    reader_roles: list[str] = Field(default_factory=list, max_length=10)
+    share_schemas: list[str] = Field(default_factory=list, max_length=10)
+    wants: list[str] = Field(default_factory=list, max_length=10)
+    network_ok: bool | None = None
+    tls: Literal["verify-full", "verify-ca", "require"] = "verify-full"

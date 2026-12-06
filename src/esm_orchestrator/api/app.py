@@ -21,7 +21,7 @@ from ..core import signing
 from ..security.ratelimit import SlidingWindow
 from ..services.errors import ServiceError
 from ..store.db import make_pool
-from . import agent_routes
+from . import agent_routes, insight_routes
 from .routes import error_body, router
 
 log = logging.getLogger("esm_orchestrator")
@@ -140,6 +140,7 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
 
     app.include_router(router)
     app.include_router(agent_routes.router)
+    app.include_router(insight_routes.router)
     web = _web_dir()
     if (web / "index.html").is_file():
         app.mount("/static", StaticFiles(directory=str(web / "static"), check_dir=False), name="static")

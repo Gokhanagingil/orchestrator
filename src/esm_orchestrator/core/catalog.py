@@ -94,16 +94,33 @@ def diff(old: Contract | None, new: Contract) -> list[Change]:
 class Drift:
     code: str
     message: str
-    severity: str = "warning"     # warning | error
+    severity: str = "warning"     # info | warning | error
+
+
+def contract_breaks(sub: Subscription, contract: Contract | None) -> list[Drift]:
+    """Üretici sözleşmeden bağlantının kullandığı görünümü/sütunu kaldırdı mı? (Tüketici görüntüsünden bağımsız.)"""
+    out: list[Drift] = []
+    if contract:
+        for obj, cols in sorted(sub.selection.items()):
+            found = contract.object(obj)
+            if found is None:
+                out.append(Drift("contract_object_gone", f"Sözleşmede {obj} artık yok: bağlantı kırık.", "error"))
+                continue
+            gone = [c for c in cols if found.column(c) is None]
+            if gone:
+                out.append(Drift("contract_column_gone", f"Sözleşmede {obj}: {', '.join(gone)} artık yok: sorgular hata "
+                                 "verir.", "error"))
+    return out
 
 
 def consumer_drift(sub: Subscription, contract: Contract | None, snap: dict[str, Any] | None,
                    server: str) -> list[Drift]:
-    """İstenen (onaylı abonelik) ile tüketicide gerçekte olan arasındaki fark."""
+    """İstenen (onaylı abonelik) ile tüketicide gerçekte olan arasındaki fark; sözleşme kırılmaları her zaman denetlenir."""
+    out = contract_breaks(sub, contract)
     if not snap:
-        return [Drift("no_snapshot", "Tüketici ajanından henüz katalog gelmedi.", "warning")]
+        return out + [Drift("no_snapshot", "Son değişiklikten sonra tüketici ajanından katalog gelmedi; sapma denetimi "
+                            "bir sonraki katalogda yapılır.", "info")]
     fdw = snap.get("fdw") or {}
-    out: list[Drift] = []
     if server not in {s.get("name") for s in fdw.get("servers") or []}:
         out.append(Drift("server_missing", f"{server} yabancı sunucusu tüketicide yok.", "error"))
     tables = {(t.get("schema"), t.get("name")): t for t in fdw.get("foreign_tables") or []}
@@ -124,16 +141,6 @@ def consumer_drift(sub: Subscription, contract: Contract | None, snap: dict[str,
                 if col.name in have and col.name in cols and have[col.name] != col.data_type:
                     out.append(Drift("type_mismatch", f"{sub.local_schema}.{obj}.{col.name}: tüketicide {have[col.name]}, "
                                      f"sözleşmede {col.data_type}.", "error"))
-    if contract:
-        for obj, cols in sorted(sub.selection.items()):
-            found = contract.object(obj)
-            if found is None:
-                out.append(Drift("contract_object_gone", f"Sözleşmede {obj} artık yok: bağlantı kırık.", "error"))
-                continue
-            gone = [c for c in cols if found.column(c) is None]
-            if gone:
-                out.append(Drift("contract_column_gone", f"Sözleşmede {obj}: {', '.join(gone)} artık yok: sorgular hata "
-                                 "verir.", "error"))
     return out
 
 
