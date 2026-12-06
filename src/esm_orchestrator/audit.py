@@ -23,6 +23,9 @@ ACTION_LABELS = {
     "catalog_ingested": "Katalog alındı", "classification_set": "Veri sınıfı değişti",
     "request_created": "Talep açıldı", "request_approved": "Talep onaylandı", "request_rejected": "Talep reddedildi",
     "approval_given": "Onay verildi", "request_cancelled": "Talep geri çekildi", "policy_changed": "Onay politikası değişti",
+    "agent_registered": "Ajan kaydedildi", "agent_revoked": "Ajan iptal edildi", "agent_connected": "Ajan bağlandı",
+    "request_applying": "Uygulama başladı", "request_done": "Talep tamamlandı", "request_failed": "Talep durdu",
+    "request_retried": "Yeniden denendi",
 }
 
 

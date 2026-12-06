@@ -158,6 +158,19 @@ def cmd_check(_args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def cmd_keygen(args: argparse.Namespace) -> int:
+    """Plan imza anahtarı (Ed25519). Gizli anahtar 0600 dosyaya; açık anahtar ajanlara dağıtılır."""
+    from .core import signing
+    if Path(args.out).exists() and not args.force:
+        raise SystemExit(f"{args.out} zaten var (--force ile üzerine yazılır; ajanlardaki açık anahtar da değişmeli).")
+    key = signing.new_private_key()
+    _write_secret(args.out, signing.private_pem(key).decode("ascii"))
+    pub = Path(args.out).with_suffix(".pub")
+    pub.write_bytes(signing.public_pem(key))
+    print(f"İmza anahtarı: {args.out} (0600). Açık anahtar: {pub}. Parmak izi: {signing.key_fingerprint(key)}")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -202,6 +215,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("audit", help="denetim izi").add_subparsers(dest="acmd", required=True)
     a.add_parser("verify", help="zinciri doğrula").set_defaults(fn=cmd_audit_verify)
+
+    k = sub.add_parser("keygen", help="plan imza anahtarı üret (Ed25519)")
+    k.add_argument("--out", required=True, help="gizli anahtar dosyası (0600); açık anahtar .pub uzantısıyla yanına")
+    k.add_argument("--force", action="store_true")
+    k.set_defaults(fn=cmd_keygen)
 
     s = sub.add_parser("serve", help="web sunucusunu başlat")
     s.add_argument("--host", default="127.0.0.1")

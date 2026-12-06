@@ -6,6 +6,7 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -16,9 +17,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Settings
+from ..core import signing
 from ..security.ratelimit import SlidingWindow
 from ..services.errors import ServiceError
 from ..store.db import make_pool
+from . import agent_routes
 from .routes import error_body, router
 
 log = logging.getLogger("esm_orchestrator")
@@ -89,6 +92,8 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.pool = pool
     app.state.login_limiter = SlidingWindow(settings.login_attempts_per_ip, settings.login_window_seconds)
+    app.state.signing_key = (signing.load_private(Path(settings.signing_key_file).read_bytes())
+                             if settings.signing_key_file else None)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Any:
@@ -106,7 +111,7 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
         h["X-Request-Id"] = request_id
         if settings.secure_cookies:
             h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/agent/")):
             h["Cache-Control"] = "no-store"
         return response
 
@@ -134,6 +139,7 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
             "internal", f"Beklenmeyen bir hata oluştu. Destek için istek numarası: {rid}"))
 
     app.include_router(router)
+    app.include_router(agent_routes.router)
     web = _web_dir()
     if (web / "index.html").is_file():
         app.mount("/static", StaticFiles(directory=str(web / "static"), check_dir=False), name="static")

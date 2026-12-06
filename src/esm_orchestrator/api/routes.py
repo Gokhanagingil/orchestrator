@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import sessions
-from ..services import catalog, identity, requests
+from ..services import agents, catalog, dispatch, identity, requests
 from ..services.errors import forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -265,6 +265,46 @@ def decide(rid: int, body: schemas.DecisionIn, ctx: Ctx = Depends(auth)) -> dict
 @router.post("/requests/{rid}/cancel")
 def cancel(rid: int, body: schemas.CancelIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     requests.cancel(ctx.conn, ctx.actor, rid, body.reason)
+    return {"ok": True}
+
+
+@router.post("/requests/{rid}/retry")
+def retry(rid: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    dispatch.retry(ctx.conn, ctx.actor, rid)
+    return {"ok": True}
+
+
+@router.post("/requests/{rid}/apply")
+def apply_now(rid: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """Onaylı ama ajan beklediği için başlamamış talebi yeniden dener."""
+    row = requests.get(ctx.conn, ctx.actor, rid)
+    if row["requested_by"] != ctx.username and "admin" not in ctx.actor.roles:
+        raise forbidden()
+    return {"state": dispatch.start(ctx.conn, rid, ctx.username)}
+
+
+# ---------------------------------------------------------------------------------------------------- ajanlar
+
+@router.get("/agents")
+def list_agents(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return {"items": agents.list_agents(ctx.conn)}
+
+
+@router.post("/apps/{key}/instances/{env}/agent", status_code=201)
+def register_agent(key: str, env: str, request: Request, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    out = agents.register(ctx.conn, ctx.actor, key, env)
+    signing_key = request.app.state.signing_key
+    if signing_key is not None:
+        from ..core import signing
+        out["orchestrator_public_key"] = signing.public_pem(signing_key).decode("ascii")
+        out["key_fingerprint"] = signing.key_fingerprint(signing_key)
+    out["note"] = "Belirteç yalnız bir kez gösterilir; ajan sunucusunda 0600 izinli dosyaya yazın."
+    return out
+
+
+@router.delete("/agents/{agent_id}")
+def revoke_agent(agent_id: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    agents.revoke(ctx.conn, ctx.actor, agent_id)
     return {"ok": True}
 
 

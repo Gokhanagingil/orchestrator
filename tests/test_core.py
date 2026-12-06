@@ -170,8 +170,9 @@ def test_sql_credential_never_shows_secret():
     assert sqlgen.SECRET_PLACEHOLDER in shown
     real = sqlgen.fdw_credential(op, password="s3cr3t-'quote").pop().as_string(None)
     assert "'s3cr3t-''quote'" in real          # değer Literal ile kaçışlanır
-    commit = sqlgen.preview(dict(op, stage="commit"))[0]
-    assert commit.startswith("ALTER USER MAPPING") and sqlgen.SECRET_PLACEHOLDER in commit
+    commit = sqlgen.preview(dict(op, stage="commit"))
+    assert commit[0].startswith("DROP USER MAPPING") and commit[1].startswith("CREATE USER MAPPING")
+    assert sqlgen.SECRET_PLACEHOLDER in commit[1]
     assert sqlgen.preview(dict(op, stage="stage"))[0].startswith("--")
 
 

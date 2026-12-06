@@ -1,7 +1,7 @@
 # Güvenlik ve tehdit modeli
 
 Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde güncellenir (CLAUDE.md). Son güncelleme:
-06.12.2026 (Adım 3: panel API'si).
+06.12.2026 (Adım 4: ajan API'si ve ajan).
 
 ## Korunan varlıklar
 
@@ -32,6 +32,20 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Test verisinin üretime sızması | Ortamlar karışmaz (kodda; panelden kapatılamaz) | `test_env_mix_is_always_an_error` |
 | Demo hesabının canlıda unutulması | Üretimde `ORC_ALLOW_DEMO=1` olmadan giriş yok; panel ve `check` uyarır; onaylarda "demo" işareti | `test_demo_account_can_be_disabled` |
 
+## Tehditler ve önlemler (ajan ve ajan API'si, ADR-0008)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Araya girip işi değiştirme | Ed25519 imza, hedef ajan, uygulama/ortam, 15 dk süre; ajan açık anahtarı sabitler | `test_tampered_job_fails_safely_and_retry_succeeds`, `test_signature_tampering_foreign_key_expiry_and_wrong_agent` |
+| Ele geçmiş orkestratör (geçerli imzalı kötü iş) | Ajanın yerel değişmezleri: `esm_` önekli ve işaretli sunucu, işaretli şema, izinli okuyucu rol, izinli paylaşım şeması, işaretli ve ayrıcalıksız üretici rolü; yalnız SELECT | `test_revoked_token_wrong_identity_and_forged_job`, `test_invariants_against_real_catalog` |
+| Tekrar (replay) | Ajan iş numarasını bir kez uygular; sonuç ikinci kez bildirilirse orkestratör yok sayar | `test_replay_returns_stored_result_and_never_reapplies` |
+| Çalınan ajan belirteci | Yalnız özet saklanır; yeniden kayıt eskisini iptal eder; belirteç yalnız kendi örneğinin işini görür | `test_revoked_token_wrong_identity_and_forged_job` |
+| Sırrın orkestratöre ulaşması | Parola tüketici ajanında üretilir; sonuçta yalnız doğrulayıcı kabul edilir; orkestratör veritabanının bütün satırlarında parola aranır | `test_generic_producer_full_lifecycle` |
+| İş verisinin orkestratöre ulaşması | Katalog yalnız şema meta verisi; eşleme seçenekleri gönderilmez | `test_snapshot_sends_metadata_only` |
+| Ajanın gereğinden yetkili olması | Kurulum betikleri: tüketicide süper kullanıcı değil, üreticide yalnız `CREATEROLE` + şemada yetki verme hakkı; `esm-agent check` süper kullanıcıyı uyarır | `test_bootstrap_sql_is_least_privilege`, uçtan uca testler bu betiklerle |
+| Ajan yerel durumunun okunması | SQLite dosyası 0600, dizin 0700; sır dosyaları başkalarınca okunabiliyorsa ajan açılmaz | `test_config_rejects_readable_secret_plain_http_and_bad_roles` |
+| Kesmenin gecikmesi | Üretici aşaması yetkiyi kaldırır: açık FDW bağlantısı bir sonraki sorguda okuyamaz | `test_generic_producer_full_lifecycle` |
+
 ## Bilinen sınırlar (YOL_HARITASI'nda)
 
 - Kurumsal kimlik sağlayıcısı (OIDC) ve çok etkenli doğrulama henüz yok; yerel hesaplar.
@@ -39,3 +53,4 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 - Onay politikasının panelden değiştirilmesi (dört gözlü) henüz yok; politika veritabanı ayarıyla değişir.
 - Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
   Güvenlik onayına bağlanması önerilir.
+- Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS ile ajan kimliği yol haritasında.

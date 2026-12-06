@@ -30,7 +30,8 @@ def fdw_server(op: dict[str, Any], current: dict[str, str] | None = None) -> lis
     want = server_options(op)
     if current is None:
         return [sql.SQL("CREATE SERVER {} FOREIGN DATA WRAPPER postgres_fdw OPTIONS ({})").format(
-            sql.Identifier(op["server"]), _opts(want))]
+            sql.Identifier(op["server"]), _opts(want)),
+                sql.SQL("COMMENT ON SERVER {} IS {}").format(sql.Identifier(op["server"]), sql.Literal(names.MANAGED_MARK))]
     changes = []
     for key, value in want:
         if key not in current:
@@ -51,14 +52,12 @@ def fdw_credential(op: dict[str, Any], password: str | None = None, current: dic
         want = [("user", op["remote_user"]), ("sslcert", op["sslcert"]), ("sslkey", op["sslkey"]),
                 ("password_required", "false")]
     target = sql.SQL("FOR {} SERVER {}").format(sql.Identifier(op["local_role"]), sql.Identifier(op["server"]))
+    create = sql.SQL("CREATE USER MAPPING {} OPTIONS ({})").format(target, _opts(want))
     if current is None:
-        return [sql.SQL("CREATE USER MAPPING {} OPTIONS ({})").format(target, _opts(want))]
-    changes = [sql.SQL("{} {} {}").format(sql.SQL("SET" if k in current else "ADD"), sql.SQL(k), sql.Literal(v))
-               for k, v in want]
-    drop = [k for k in current if k not in dict(want)]
-    changes += [sql.SQL("DROP {}").format(sql.SQL(k)) for k in drop if k in ("password", "sslcert", "sslkey",
-                                                                             "password_required")]
-    return [sql.SQL("ALTER USER MAPPING {} OPTIONS ({})").format(target, sql.SQL(", ").join(changes))]
+        return [create]
+    # Var olan eşleme aynı işlemde kaldırılıp yeniden açılır (atomik; açık FDW bağlantıları sürer). Seçenekleri okuyup
+    # fark uygulamak mümkün değil: eşlemenin seçeneklerini (parola) sunucu sahibi ajan bile göremez — doğru olan da bu.
+    return [sql.SQL("DROP USER MAPPING {}").format(target), create]
 
 
 def managed_schema(op: dict[str, Any]) -> list[sql.Composable]:
@@ -113,8 +112,11 @@ def probe(op: dict[str, Any]) -> list[sql.Composable]:
 
 
 def share_role(op: dict[str, Any], exists: bool = False) -> list[sql.Composable]:
-    attrs = sql.SQL("LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT {}"
-                    ).format(sql.Literal(op["connection_limit"]))
+    """Tüketici giriş rolü. Var olan rolde ayrıcalık öznitelikleri yazılmaz: PostgreSQL 16 süper kullanıcı olmayan ajana
+    ``ALTER ROLE … NOSUPERUSER`` bile yazdırmaz; rolün ayrıcalıksız olduğunu ajanın yerel kuralı önceden denetler."""
+    base = "LOGIN NOINHERIT CONNECTION LIMIT {}" if exists else (
+        "LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT {}")
+    attrs = sql.SQL(base).format(sql.Literal(op["connection_limit"]))
     if op["method"] == "scram":
         password = sql.SQL(" PASSWORD {}").format(sql.Literal(op["verifier"]))
     elif op["method"] == "cert":
@@ -122,7 +124,15 @@ def share_role(op: dict[str, Any], exists: bool = False) -> list[sql.Composable]
     else:                                    # keep: yalnız bağlantı sınırı ve öznitelikler; parola değişmez
         password = sql.SQL("")
     verb = "ALTER ROLE" if exists else "CREATE ROLE"
-    return [sql.SQL(verb + " {} {}{}").format(sql.Identifier(op["role"]), attrs, password)]
+    out: list[sql.Composable] = [sql.SQL(verb + " {} {}{}").format(sql.Identifier(op["role"]), attrs, password)]
+    if not exists:     # ajanın açtığı rol işaretlenir; işaretsiz role ajan dokunmaz
+        out.append(sql.SQL("COMMENT ON ROLE {} IS {}").format(sql.Identifier(op["role"]), sql.Literal(names.MANAGED_MARK)))
+    return out
+
+
+def share_login_group(role: str, group: str) -> list[sql.Composable]:
+    """Giriş rolünü pg_hba grubuna ekler (``hostssl … +esm_share_login …`` satırı bir kez yazılır)."""
+    return [sql.SQL("GRANT {} TO {}").format(sql.Identifier(group), sql.Identifier(role))]
 
 
 def share_grant(op: dict[str, Any]) -> list[sql.Composable]:
@@ -157,9 +167,7 @@ def preview(op: dict[str, Any]) -> list[str]:
     if kind == "fdw_credential" and op.get("stage") == "stage":
         return ["-- Yeni parola ajanda üretilir ve bekletilir; veritabanında değişiklik yok (yalnız doğrulayıcı gönderilir)"]
     if kind == "fdw_credential" and op.get("stage") == "commit":
-        target = sql.SQL("FOR {} SERVER {}").format(sql.Identifier(op["local_role"]), sql.Identifier(op["server"]))
-        return [sql.SQL("ALTER USER MAPPING {} OPTIONS (SET password {})").format(
-            target, sql.Literal(SECRET_PLACEHOLDER)).as_string(None)]
+        return [s.as_string(None) for s in fdw_credential(op, password=SECRET_PLACEHOLDER, current={})]
     if kind == "evren_consumer":
         return [f"-- Evren aracı: share-consumers dosyasında '{op['name']}' tüketicisi eklenir/güncellenir, "
                 "ardından: evren share-consumers apply --file <dosya> --by esm-orchestrator"]

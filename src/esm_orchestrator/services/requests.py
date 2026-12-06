@@ -15,7 +15,7 @@ from .. import audit
 from ..core import approvals, explain, plan, sqlgen, validate
 from ..core.approvals import Actor
 from ..core.model import Subscription
-from . import catalog
+from . import catalog, dispatch
 from .errors import ServiceError, conflict, forbidden, invalid, not_found
 
 OPEN = ("pending", "approved", "applying")
@@ -298,9 +298,12 @@ def decide(conn: Any, who: Actor, rid: int, verdict: str, comment: str = "") -> 
         status = "rejected"
     elif decision.satisfied:
         conn.execute("UPDATE orc.change_request SET status = 'approved', decided_at = now() WHERE id = %s", (rid,))
-        audit.record(conn, who.username, "request_approved", "request", rid, f"T-{rid} onaylandı ({labels}); uygulanmaya hazır",
+        audit.record(conn, who.username, "request_approved", "request", rid, f"T-{rid} onaylandı ({labels})",
                      {"capacities": fill})
-        status = "approved"
+        started = dispatch.start(conn, rid, who.username)
+        status = "applying" if started == "applying" else "approved"
+        if started != "applying":
+            return {"status": status, "filled": fill, "missing": [], "waiting": started.split(":", 1)[1]}
     else:
         audit.record(conn, who.username, "approval_given", "request", rid,
                      f"T-{rid}: {labels} onayı verildi; bekleyen: "
@@ -369,6 +372,8 @@ def get(conn: Any, who: Actor, rid: int) -> dict[str, Any]:
     out["approvals"] = [{"username": a["username"], "display_name": a["display_name"], "is_demo": a["is_demo"],
                          "capacity": a["capacity"], "capacity_label": approvals.LABELS[a["capacity"]],
                          "verdict": a["verdict"], "comment": a["comment"], "decided_at": a["decided_at"]} for a in given]
+    out["jobs"] = dispatch.jobs_view(conn, rid)
+    out["can_retry"] = row["status"] == "failed" and (row["requested_by"] == who.username or "admin" in who.roles)
     out["timeline"] = conn.execute("SELECT at, actor, action, summary FROM orc.audit_event WHERE object_type = 'request' "
                                    "AND object_id = %s ORDER BY id", (str(rid),)).fetchall()
     return out

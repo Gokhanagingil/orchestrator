@@ -183,6 +183,7 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
     """Ajan katalogunu alır: sözleşmeleri günceller, farkları kaydeder. İş verisi içermez (yalnız şema meta verisi)."""
     if not isinstance(snap, dict) or snap.get("v") != core_catalog.SNAPSHOT_VERSION:
         raise invalid("Katalog biçimi desteklenmiyor.")
+    producer_side = "shares" in snap and snap["shares"] is not None     # yalnız tüketici ajanı paylaşım göndermez
     shares = snap.get("shares") or []
     if not isinstance(shares, list) or len(shares) > 50:
         raise invalid("Katalog en çok 50 paylaşım şeması içerebilir.")
@@ -230,7 +231,7 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
             summary["changed"][contract.schema] = [c.text() for c in changes]
     for row in conn.execute("SELECT id, schema_name FROM orc.contract WHERE instance_id = %s AND status <> 'retired'",
                             (instance_id,)).fetchall():
-        if row["schema_name"] not in seen:
+        if producer_side and row["schema_name"] not in seen:
             conn.execute("UPDATE orc.contract SET status = 'retired' WHERE id = %s", (row["id"],))
             summary["retired"].append(row["schema_name"])
     total = len(summary["new"]) + len(summary["changed"]) + len(summary["retired"])
