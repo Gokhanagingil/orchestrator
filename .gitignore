@@ -13,3 +13,4 @@ secrets/
 .agent-state/
 .dev/
 verification/
+deploy/.env

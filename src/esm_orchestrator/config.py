@@ -7,6 +7,7 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 class ConfigError(RuntimeError):
@@ -61,6 +62,24 @@ def _read_secret(env: Mapping[str, str], name: str, development: bool) -> str:
             raise ConfigError(f"{name} ortam değişkeniyle verilmez; sırrı dosyaya yazıp {name}_FILE ile gösterin.")
         return env[name]
     raise ConfigError(f"{name}_FILE gerekli (veritabanı bağlantı adresinin bulunduğu dosya).")
+
+
+def load_signing_key(path: str, development: bool) -> Any:
+    """Plan imza anahtarı (Ed25519 gizli anahtar). Üretim kipinde dosya yalnız sahibince okunabilmeli; aksi hâlde sunucu
+    açılmaz (veritabanı adresiyle aynı kural)."""
+    from .core import signing
+    p = Path(path)
+    try:
+        mode = p.stat().st_mode
+        pem = p.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"İmza anahtarı okunamadı: {path}") from exc
+    if mode & (stat.S_IRWXG | stat.S_IRWXO) and not development:
+        raise ConfigError(f"{path} başkalarınca okunabiliyor; izinleri 0600 yapın (chmod 600).")
+    try:
+        return signing.load_private(pem)
+    except ValueError as exc:                   # SignatureError de ValueError'dır
+        raise ConfigError(f"{path} geçerli bir Ed25519 gizli anahtarı değil.") from exc
 
 
 def _flag(env: Mapping[str, str], name: str, default: bool) -> bool:

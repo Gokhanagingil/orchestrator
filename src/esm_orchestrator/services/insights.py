@@ -57,10 +57,9 @@ def settings(conn: Any) -> dict[str, Any]:
 
 def _latest_snapshots(conn: Any, ids: tuple[int, ...] | None = None) -> dict[int, dict[str, Any]]:
     """Her örneğin son katalog görüntüsü: ``{instance_id: {"content": …, "received_at": …}}``."""
-    where = " WHERE instance_id = ANY(%s)" if ids is not None else ""
-    rows = conn.execute("SELECT DISTINCT ON (instance_id) instance_id, content, received_at FROM orc.catalog_snapshot"
-                        + where + " ORDER BY instance_id, received_at DESC", (list(ids),) if ids is not None else ()
-                        ).fetchall()
+    rows = conn.execute("SELECT DISTINCT ON (instance_id) instance_id, content, received_at FROM orc.catalog_snapshot "
+                        "WHERE %(all)s OR instance_id = ANY(%(ids)s) ORDER BY instance_id, received_at DESC",
+                        {"all": ids is None, "ids": list(ids or ())}).fetchall()
     return {r["instance_id"]: r for r in rows}
 
 
@@ -288,15 +287,9 @@ def refresh(conn: Any, *, allow_demo: bool = False, production: bool = False) ->
 def list_suggestions(conn: Any, status: str = "open", app: str | None = None) -> list[dict[str, Any]]:
     if status not in ("open", "accepted", "dismissed", "resolved", "all"):
         raise invalid("Durum geçersiz.")
-    where, params = [], []
-    if status != "all":
-        where.append("status = %s")
-        params.append(status)
-    if app:
-        where.append("app = %s")
-        params.append(app)
-    rows = conn.execute("SELECT * FROM orc.suggestion" + (" WHERE " + " AND ".join(where) if where else "")
-                        + " ORDER BY updated_at DESC LIMIT 300", params).fetchall()
+    rows = conn.execute("SELECT * FROM orc.suggestion WHERE (%(status)s = 'all' OR status = %(status)s) "
+                        "AND (%(app)s::text IS NULL OR app = %(app)s) ORDER BY updated_at DESC LIMIT 300",
+                        {"status": status, "app": app}).fetchall()
     for r in rows:
         r["kind_label"] = KIND_LABELS.get(r["kind"], r["kind"])
     return sorted(rows, key=lambda r: (SEVERITY_ORDER.get(r["severity"], 9), -r["id"]))

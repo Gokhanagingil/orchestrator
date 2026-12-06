@@ -1,0 +1,19 @@
+# Derleme bağlamı: Dockerfile yalnız requirements/, pyproject.toml, README.md ve src/ kopyalar. Gerisi bağlama da girmez.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+*.egg-info
+build
+dist
+docs
+tests
+tools
+deploy/.env
+secrets
+*.key
+*.pem
+.agent-state
+.dev
+verification

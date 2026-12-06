@@ -1,0 +1,10 @@
+# gitleaks ayarı: öntanımlı kurallar + dar izin listesi. Yeni izin yalnız gerekçeyle ve satır kalıbıyla eklenir.
+title = "ESM Orkestratör"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Tip açıklaması, anahtar değil: key: Ed25519PrivateKey | Ed25519PublicKey (core/signing.py)"
+regexTarget = "line"
+regexes = ['''key: Ed25519(Private|Public)Key \| Ed25519(Private|Public)Key''']

@@ -6,7 +6,6 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib import resources
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -16,8 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..config import Settings
-from ..core import signing
+from ..config import Settings, load_signing_key
 from ..security.ratelimit import SlidingWindow
 from ..services.errors import ServiceError
 from ..store.db import make_pool
@@ -92,8 +90,7 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.pool = pool
     app.state.login_limiter = SlidingWindow(settings.login_attempts_per_ip, settings.login_window_seconds)
-    app.state.signing_key = (signing.load_private(Path(settings.signing_key_file).read_bytes())
-                             if settings.signing_key_file else None)
+    app.state.signing_key = (load_signing_key(settings.signing_key_file, dev) if settings.signing_key_file else None)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Any:
@@ -113,6 +110,8 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
             h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if request.url.path.startswith(("/api/", "/agent/")):
             h["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/"):
+            h["Cache-Control"] = "no-cache"            # derlemesiz modüller: sürüm yükseltmesinde eski kod çalışmasın (ETag ile)
         return response
 
     @app.exception_handler(ServiceError)

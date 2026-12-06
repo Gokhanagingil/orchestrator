@@ -1,0 +1,52 @@
+# ESM Orkestratör: Docker'sız kurulum (sanal makine). Ayrıntı: docs/KURULUM.md, "Kurumsal kurulum".
+#
+#   sudo install -m 0644 esm-orchestrator.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now esm-orchestrator
+#
+# /etc/esm-orchestrator/orchestrator.env sır içermez (ORC_MODE, ORC_PUBLIC_URL, ORC_DATABASE_URL_FILE,
+# ORC_SIGNING_KEY_FILE ...). Sırlar ayrı dosyalardadır (0600, sahibi esm); sır kasası bu dosyaları yazabilir.
+# Her açılışta önce göçler uygulanır (danışma kilidiyle; aynı anda iki örnek güvenle açılır).
+[Unit]
+Description=ESM Orkestratör
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=esm
+Group=esm
+EnvironmentFile=/etc/esm-orchestrator/orchestrator.env
+ExecStartPre=/opt/esm-orchestrator/bin/esm-orchestrator migrate
+ExecStart=/opt/esm-orchestrator/bin/esm-orchestrator serve --host 127.0.0.1 --port 8095 --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+ReadOnlyPaths=/etc/esm-orchestrator
+
+[Install]
+WantedBy=multi-user.target

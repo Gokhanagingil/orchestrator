@@ -61,7 +61,8 @@ def login(body: schemas.LoginIn, request: Request, response: Response, conn: Any
     if old:
         sessions.destroy(conn, old)
     user = result.user
-    assert user is not None
+    if user is None:                                    # python -O'da da denetlenir
+        return JSONResponse(status_code=401, content=error_body("login_failed", "Giriş başarısız."))
     token = sessions.create(conn, user["username"], user["session_version"], max_hours=s.session_max_hours,
                             client_ip=ip, user_agent=request.headers.get("user-agent", ""))
     _set_cookie(response, s, token)
@@ -330,17 +331,13 @@ def audit_list(object_type: str | None = Query(default=None, max_length=30),
                actor: str | None = Query(default=None, max_length=64), before: int | None = None,
                limit: int = Query(default=100, ge=1, le=500), ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     ctx.require(*AUDIT_ROLES)
-    where, params = [], []
-    for col, val in (("object_type", object_type), ("object_id", object_id), ("actor", actor)):
-        if val:
-            where.append(f"{col} = %s")
-            params.append(val)
-    if before:
-        where.append("id < %s")
-        params.append(before)
-    sql_ = ("SELECT id, at, actor, action, object_type, object_id, summary, detail FROM orc.audit_event"
-            + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT %s")
-    rows = ctx.conn.execute(sql_, [*params, limit]).fetchall()
+    rows = ctx.conn.execute(
+        "SELECT id, at, actor, action, object_type, object_id, summary, detail FROM orc.audit_event "
+        "WHERE (%(ot)s::text IS NULL OR object_type = %(ot)s) AND (%(oi)s::text IS NULL OR object_id = %(oi)s) "
+        "AND (%(actor)s::text IS NULL OR actor = %(actor)s) AND (%(before)s::bigint IS NULL OR id < %(before)s) "
+        "ORDER BY id DESC LIMIT %(limit)s",
+        {"ot": object_type or None, "oi": object_id or None, "actor": actor or None, "before": before or None,
+         "limit": limit}).fetchall()
     for r in rows:
         r["action_label"] = audit.ACTION_LABELS.get(r["action"], r["action"])
     return {"items": rows}

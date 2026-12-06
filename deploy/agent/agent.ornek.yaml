@@ -1,0 +1,31 @@
+# ESM ajanı ayarı (örnek: GRC test veritabanı, hem tüketici hem üretici). Panelde "Ajan kaydet" sonrası gösterilen
+# ajan kimliğini ve parmak izini buraya taşıyın. Bu dosyada sır yoktur; sırlar ayrı 0600 dosyalardadır.
+# Yeni uygulama için hazır ayar: panel → Katılım analizi → "Ajan ayarı".
+agent_id: 00000000-0000-0000-0000-000000000000     # panelde ajan kaydında verilir
+app: grc                                            # orkestratördeki uygulama anahtarı
+env: test                                           # ortam anahtarı (test | uretim ...); ortamlar karışmaz
+orchestrator:
+  url: https://orkestrator.kurum.example            # yalnız https (yerel deneme dışında)
+  token_file: /etc/esm-agent/grc-test/token         # panelde bir kez gösterilen belirteç; 0600, sahibi esm-agent
+  public_key_file: /etc/esm-agent/grc-test/orchestrator.pub   # plan imzasını doğrulayan açık anahtar (parmak izi panelde)
+  # ca_file: /etc/esm-agent/kurum-ca.pem            # orkestratör sertifikası kurum CA'sıyla imzalıysa
+database:
+  # İçerik örneği: postgresql://esm_agent@db.kurum.example:5432/grc?sslmode=verify-full
+  # Parola ajan rolünündür (bootstrap-sql ile açılır); dosya 0600, sahibi esm-agent.
+  url_file: /etc/esm-agent/grc-test/database-url
+state_dir: /var/lib/esm-agent/grc-test              # systemd StateDirectory ile aynı
+consumer:
+  enabled: true
+  reader_roles: [grc_app]                           # yabancı tabloları okuyacak uygulama rol(ler)i
+producer:
+  enabled: true
+  adapter: generic                                  # Evren için: evren (aşağıdaki evren bölümüyle)
+  share_schemas: ["grc_share_v*"]                   # ajanın yetki verebileceği paylaşım şemaları
+  login_group: esm_share_login                      # pg_hba'daki tek satır: +esm_share_login
+  # evren:                                          # yalnız adapter: evren
+  #   file: /var/lib/esm-agent/evren-test/esm-consumers.yaml       # ajanın kendi dosyası (sahibinkinden ayrı, E-F7)
+  #   command: ["python3", "/opt/evren/deploy/evren.py", "share-consumers", "apply",
+  #             "--file", "/opt/evren/deploy/production/share-consumers.yaml", "--file", "{file}"]
+intervals:
+  poll_seconds: 5                                   # iş sorma aralığı
+  catalog_minutes: 15                               # katalog ve sağlık yoklaması aralığı

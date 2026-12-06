@@ -127,40 +127,93 @@ def cmd_audit_verify(_args: argparse.Namespace) -> int:
     return 2
 
 
+def _db_transport_note(database_url: str) -> str | None:
+    """Bağlantı adresindeki TLS ayarına bakar (adres yazdırılmaz; içinde parola olabilir)."""
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        info = conninfo_to_dict(database_url)
+    except Exception:  # noqa: BLE001 - biçim hatasını bağlantı denemesi zaten bildirir
+        return None
+    host = str(info.get("host") or "")
+    if not host or host.startswith("/") or host in ("localhost", "127.0.0.1", "::1"):
+        return None
+    if info.get("sslmode") != "verify-full":
+        return (f"Veritabanı bağlantısı sunucu sertifikasını doğrulamıyor (sslmode={info.get('sslmode') or 'prefer'}). "
+                "Ayrı sunucuda sslmode=verify-full önerilir; aynı makinedeki iç ağda (compose) kabul edilebilir.")
+    return None
+
+
 def cmd_check(_args: argparse.Namespace) -> int:
-    """Hazırlık denetimi: ayarlar, veritabanı, göçler, kurulum uyarıları."""
+    """Hazırlık denetimi (kurulumdan sonra ve her güncellemede): ayarlar, imza anahtarı, veritabanı, göçler, yönetici,
+    denetim izi ve kurulum uyarıları. Çıkış kodu: 0 hazır, 1 eksik var, 2 açılamaz."""
+    from . import audit
+    from .config import ConfigError, load_signing_key
+    from .core import signing
     from .services import identity
     from .store import migrate
     problems = 0
+
+    def bad(text: str) -> None:
+        nonlocal problems
+        problems += 1
+        print(f"✗ {text}")
+
     try:
         s = _settings()
         print(f"✓ Ayarlar okundu (kip: {s.mode}, adres: {s.public_url})")
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Ayarlar: {exc}")
         return 2
+    if s.signing_key_file:
+        try:
+            key = load_signing_key(s.signing_key_file, s.development)
+            print(f"✓ Plan imza anahtarı (parmak izi {signing.key_fingerprint(key)}; ajan ayarındakiyle aynı olmalı)")
+        except ConfigError as exc:
+            bad(f"İmza anahtarı: {exc}")
+    elif s.development:
+        print("! İmza anahtarı yok (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar uygulamaz.")
+    else:
+        bad("İmza anahtarı yok (ORC_SIGNING_KEY_FILE): esm-orchestrator keygen --out /yol/signing.key")
+    if s.allow_demo and not s.development:
+        print("! ORC_ALLOW_DEMO açık: üretim kipinde demo hesapları giriş yapabilir. Canlıdan önce kapatın.")
+    note = _db_transport_note(s.database_url)
+    if note:
+        print(f"! {note}")
     try:
         with _connect() as conn:
             st = migrate.status(conn)
+            if conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()["rolsuper"]:
+                print("! Orkestratörün veritabanı rolü süper kullanıcı. Yalnız kendi veritabanının sahibi olan bir rol "
+                      "yeterli (en az yetki).")
             if st["pending"]:
-                problems += 1
-                print(f"✗ Bekleyen göç: {', '.join(st['pending'])} (esm-orchestrator migrate)")
+                bad(f"Bekleyen göç: {', '.join(st['pending'])} (esm-orchestrator migrate)")
             else:
                 print("✓ Veritabanı şeması güncel")
                 admins = conn.execute("SELECT count(*) AS n FROM orc.user_role WHERE role = 'admin'").fetchone()["n"]
                 if not admins:
-                    problems += 1
-                    print("✗ Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
+                    bad("Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
+                chain = audit.verify(conn)
+                if chain["ok"]:
+                    print(f"✓ Denetim izi sağlam ({chain['count']} kayıt)")
+                else:
+                    bad(f"Denetim izi kırık: {chain['broken_at']} numaralı kayıt (esm-orchestrator audit verify)")
                 for w in identity.warnings(conn, s.allow_demo):
                     print(f"! {w}")
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
         return 2
+    print("Hazır." if not problems else f"{problems} eksik var; yukarıdaki ✗ satırlarını giderin.")
     return 1 if problems else 0
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
     """Plan imza anahtarı (Ed25519). Gizli anahtar 0600 dosyaya; açık anahtar ajanlara dağıtılır."""
     from .core import signing
+    if Path(args.out).exists() and args.if_missing:
+        from .config import load_signing_key
+        key = load_signing_key(args.out, development=False)
+        print(f"İmza anahtarı zaten var: {args.out}. Parmak izi: {signing.key_fingerprint(key)}")
+        return 0
     if Path(args.out).exists() and not args.force:
         raise SystemExit(f"{args.out} zaten var (--force ile üzerine yazılır; ajanlardaki açık anahtar da değişmeli).")
     key = signing.new_private_key()
@@ -218,7 +271,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     k = sub.add_parser("keygen", help="plan imza anahtarı üret (Ed25519)")
     k.add_argument("--out", required=True, help="gizli anahtar dosyası (0600); açık anahtar .pub uzantısıyla yanına")
-    k.add_argument("--force", action="store_true")
+    kx = k.add_mutually_exclusive_group()
+    kx.add_argument("--force", action="store_true", help="var olanın üzerine yaz (ajanlardaki açık anahtar da değişmeli)")
+    kx.add_argument("--if-missing", action="store_true", help="anahtar varsa dokunma (kurulum betikleri için)")
     k.set_defaults(fn=cmd_keygen)
 
     s = sub.add_parser("serve", help="web sunucusunu başlat")

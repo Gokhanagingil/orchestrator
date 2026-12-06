@@ -197,7 +197,8 @@ def submit(conn: Any, who: Actor, draft: Draft, *, justification: str = "", exte
     if not draft.ok:
         raise ServiceError(422, "invalid", "Talep doğrulamadan geçmedi.", [dataclasses.asdict(i) for i in draft.issues])
     sub = draft.sub
-    assert sub is not None and draft.plan is not None and draft.facts and draft.requirement
+    if sub is None or draft.plan is None or not draft.facts or not draft.requirement:   # python -O'da da denetlenir
+        raise ServiceError(422, "invalid", "Talep eksik: plan ya da onay gereksinimi üretilemedi.")
     spec_json = json.dumps(sub_to_spec(sub), ensure_ascii=False)
     sub_id = draft.subscription_id
     if draft.kind == "create":
@@ -237,8 +238,12 @@ def submit(conn: Any, who: Actor, draft: Draft, *, justification: str = "", exte
     return rid
 
 
+_LOAD = "SELECT * FROM orc.change_request WHERE id = %s"
+_LOAD_LOCKED = _LOAD + " FOR UPDATE"
+
+
 def _load(conn: Any, rid: int, lock: bool = False) -> dict[str, Any]:
-    row = conn.execute("SELECT * FROM orc.change_request WHERE id = %s" + (" FOR UPDATE" if lock else ""), (rid,)).fetchone()
+    row = conn.execute(_LOAD_LOCKED if lock else _LOAD, (rid,)).fetchone()
     if row is None:
         raise not_found("Talep")
     return row

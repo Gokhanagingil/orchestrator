@@ -1,0 +1,112 @@
+# ESM Orkestratör: tek makinede hızlı kurulum (pilot ya da küçük kurulum). Ayrıntı: docs/KURULUM.md.
+#
+#   cd deploy && cp ornek.env .env          # ORC_PUBLIC_URL'yi kendi adresinizle değiştirin
+#   docker compose up -d --build
+#   docker compose run --rm orchestrator user create <kullanıcı> --display-name "<Ad Soyad>" --role admin
+#   docker compose run --rm orchestrator check
+#
+# Kurumsal kurulumda kurumun PostgreSQL'i ve sır kasası kullanılır; o zaman "db" ve "secrets" servisleri çıkarılır,
+# ORC_DATABASE_URL_FILE kasanın bağladığı dosyayı gösterir (docs/KURULUM.md, "Kurumsal kurulum").
+#
+# Sırlar: ilk açılışta "secrets" servisi üretir, yalnız "esm-secrets" biriminde durur (imaja, depoya, günlüğe girmez).
+# Her dosya 0600 ve yalnız onu kullanan konteynerin kullanıcısına aittir: postgres (999), orkestratör (10001).
+# TLS: orkestratör yalnız 127.0.0.1'de dinler; HTTPS'i önündeki ters vekil (nginx, kurum yük dengeleyicisi) sağlar.
+name: esm-orchestrator
+
+x-orc-env: &orc-env
+  ORC_MODE: production
+  ORC_PUBLIC_URL: ${ORC_PUBLIC_URL:?ORC_PUBLIC_URL gerekli; deploy/.env dosyasına https://... adresini yazın}
+  ORC_DATABASE_URL_FILE: /run/esm-secrets/database_url
+  ORC_SIGNING_KEY_FILE: /var/lib/esm/keys/signing.key
+  ORC_ALLOW_DEMO: ${ORC_ALLOW_DEMO:-0}
+  ORC_SESSION_IDLE_MINUTES: ${ORC_SESSION_IDLE_MINUTES:-30}
+
+services:
+  secrets:
+    image: esm-orchestrator:${ORC_VERSION:-0.1.0}
+    user: "0:0"                                   # yalnız dosya sahipliğini ayarlamak için; ağ yok, yetkiler kısık
+    entrypoint: ["/bin/sh", "/init/secrets.sh"]
+    volumes:
+      - esm-secrets:/secrets
+      - ./init/secrets.sh:/init/secrets.sh:ro
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    restart: "no"
+
+  db:
+    image: postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    depends_on:
+      secrets: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/esm-secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - esm-secrets:/run/esm-secrets:ro
+      - ./db-init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    shm_size: 128mb
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # resmî imajın giriş betiği (gosu) için en az küme
+    healthcheck:
+      # TCP üzerinden: ilk kurulumdaki geçici sunucu (yalnız soket) "hazır" sayılmasın
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "orc", "-d", "orc"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  prepare:                                        # her açılışta: imza anahtarı (yoksa) ve veritabanı göçleri
+    image: esm-orchestrator:${ORC_VERSION:-0.1.0}
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c",
+                 "esm-orchestrator keygen --if-missing --out /var/lib/esm/keys/signing.key && esm-orchestrator migrate"]
+    environment: *orc-env
+    volumes:
+      - esm-secrets:/run/esm-secrets:ro
+      - esm-keys:/var/lib/esm/keys
+    networks: [backend]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: "no"
+
+  orchestrator:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: esm-orchestrator:${ORC_VERSION:-0.1.0}
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+    command: ["serve", "--host", "0.0.0.0", "--port", "8095",
+              "--forwarded-allow-ips", "${ORC_TRUSTED_PROXY:-172.30.0.1}"]
+    environment: *orc-env
+    volumes:
+      - esm-secrets:/run/esm-secrets:ro
+      - esm-keys:/var/lib/esm/keys:ro
+    ports:
+      - "127.0.0.1:${ORC_PORT:-8095}:8095"
+    networks: [backend, frontend]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+networks:
+  backend:
+    internal: true                                # veritabanı dışarıya kapalı
+  frontend:
+    ipam:
+      config:
+        - subnet: ${ORC_FRONTEND_SUBNET:-172.30.0.0/24}   # ağ geçidi = güvenilen ters vekil (ORC_TRUSTED_PROXY)
+
+volumes:
+  db-data:
+  esm-secrets:
+  esm-keys:

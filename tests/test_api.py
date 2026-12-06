@@ -99,6 +99,10 @@ def test_health_and_security_headers(env):
     assert h["x-content-type-options"] == "nosniff" and h["cache-control"] == "no-store" and h["x-request-id"]
     assert h["strict-transport-security"].startswith("max-age=")
     assert c.get("/api/apps").status_code == 401
+    page, js = c.get("/"), c.get("/static/js/app.js")
+    assert page.status_code == 200 and "script-src 'self'" in page.headers["content-security-policy"]
+    assert js.status_code == 200 and js.headers["cache-control"] == "no-cache" and js.headers["x-content-type-options"]
+    assert c.get("/static/../pyproject.toml").status_code == 404 and c.get("/docs").status_code == 404
 
 
 def test_login_cookie_csrf_and_origin(env):
