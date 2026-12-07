@@ -231,7 +231,7 @@ def checklist(conn: Any, s: Any, *, signing_key: Any, signing_retired: tuple | l
     agents_ok = ag["total"] > 0 and ag["online"] == ag["total"]
     out.append(_item("agents", "Bütün ajanlar bağlı", "ok" if agents_ok else "missing",
                      f"{ag['online']}/{ag['total']} ajan son 20 dakikada bağlandı." if ag["total"] else "Kayıtlı ajan yok.",
-                     "Ajanlar ekranından bağlanmayanlara bakın; `esm-agent check` (KURULUM §6)."))
+                     "Ajanlar ekranından bağlanmayanlara bakın; esm-agent check (KURULUM §6)."))
     kvkk = conn.execute("SELECT max(at) AS at FROM orc.audit_event WHERE action = 'audit_exported' "
                         "AND object_id = 'kisisel-veri'").fetchone()["at"]
     out.append(_item("kvkk", "KVKK kişisel veri envanteri dışa aktarıldı", "ok" if kvkk else "missing",
