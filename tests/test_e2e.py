@@ -42,10 +42,11 @@ from esm_orchestrator.store.db import make_pool  # noqa: E402
 BASE = "https://orc.test"
 ADMIN_PW = "Kurum-Paneli-Giris-2026!"
 DEMO_PW = "Demo-Onayci-Parola-2026!"
-SHARE_ROLES = ("esm_share_itsm", "evren_share_grc")
+SHARE_ROLES = ("esm_share_itsm", "evren_share_grc", "esm_share_itsm_v2", "evren_share_grc_v2")
 
 FAKE_EVREN_TOOL = textwrap.dedent('''
-    """Sahte Evren aracı (E-F1/E-F4/E-F7 varsayımı): ajanın dosyasındaki tüketicileri rol olarak uygular."""
+    """Sahte Evren aracı (E-F1/E-F4/E-F7/E-F9 varsayımı): ajanın dosyasındaki tüketicileri rol olarak uygular.
+    Kayıtta şema varsa (v2 ve sonrası) rol yalnız o şemayı okur; yoksa v1 okuyucu grubuna girer."""
     import os, sys
     import psycopg, yaml
     from psycopg import sql
@@ -59,7 +60,12 @@ FAKE_EVREN_TOOL = textwrap.dedent('''
             verb = "ALTER" if role in existing else "CREATE"
             conn.execute(sql.SQL(verb + " ROLE {} LOGIN NOINHERIT CONNECTION LIMIT {} PASSWORD {}").format(
                 sql.Identifier(role), sql.Literal(c["connection_limit"]), sql.Literal(c["password_verifier"])))
-            conn.execute(sql.SQL("GRANT {} TO {} WITH INHERIT TRUE").format(sql.Identifier(reader), sql.Identifier(role)))
+            if c.get("schema"):
+                conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {s} TO {r}; GRANT SELECT ON ALL TABLES IN SCHEMA {s} TO {r}")
+                             .format(s=sql.Identifier(c["schema"]), r=sql.Identifier(role)))
+            else:
+                conn.execute(sql.SQL("GRANT {} TO {} WITH INHERIT TRUE").format(sql.Identifier(reader),
+                                                                              sql.Identifier(role)))
         for role in existing - set(wanted):
             conn.execute(sql.SQL("ALTER ROLE {} NOLOGIN").format(sql.Identifier(role)))
             conn.execute(sql.SQL("REVOKE {} FROM {}").format(sql.Identifier(reader), sql.Identifier(role)))
@@ -404,7 +410,7 @@ def test_evren_adapter_end_to_end(world, tmp_path):
     w, dbs, roles = world, world["dbs"], world["roles"]
     consumers_file = tmp_path / "evren" / "esm-consumers.yaml"
     evren, _ = w["make_agent"]("evren", consumer=False, producer=ProducerConfig(
-        enabled=True, adapter="evren", share_schemas=("share_v1",), role_prefix="evren_share_",
+        enabled=True, adapter="evren", share_schemas=("share_v*",), role_prefix="evren_share_",
         evren_file=str(consumers_file), evren_command=(sys.executable, str(w["tool"]), "--file", "{file}")))
     grc, _ = w["make_agent"]("grc", consumer=True, readers=(roles["grc_reader"],))
     evren.once(catalog=True)
@@ -423,12 +429,102 @@ def test_evren_adapter_end_to_end(world, tmp_path):
         read_as(dbs["grc"], roles["grc_reader"], "SELECT ip_address FROM evren.ci")
     sub_id = detail(w, rid)["subscription_id"]
 
+    # Evren share_v2 yayımlar (ADR-0018): geçiş taslağıyla ikinci tüketici kaydı (grc_v2, şeması share_v2) yan yana açılır.
+    _admin_exec(dbs["evren"], "CREATE SCHEMA share_v2",
+                "CREATE VIEW share_v2.ci AS SELECT sys_id, name AS ci_name, sys_class_name, retired FROM ci_raw")
+    evren.once(catalog=True)
+    mig = w["admin"].get(f"/api/subscriptions/{sub_id}/migration").json()
+    assert mig["draft"]["selection"] == {"ci": ["sys_id", "retired"]} and mig["draft"]["local_schema"] == "evren_v2"
+    draft = {**mig["draft"], "selection": {"ci": ["sys_id", "ci_name", "retired"]}}    # yeniden adlandırılanı kişi seçer
+    rid_v2 = request(w, "create", spec=draft)
+    assert all(r["ok"] for r in drive(grc, evren)) and detail(w, rid_v2)["status"] == "done"
+    entries = {c["name"]: c for c in __import__("yaml").safe_load(consumers_file.read_text())["consumers"]}
+    assert set(entries) == {"grc", "grc_v2"} and entries["grc_v2"]["schema"] == "share_v2" and "schema" not in entries["grc"]
+    assert read_as(dbs["grc"], roles["grc_reader"], "SELECT ci_name FROM evren_v2.ci ORDER BY 1") == [("srv-01",), ("srv-02",)]
+    assert read_as(dbs["grc"], roles["grc_reader"], "SELECT name FROM evren.ci ORDER BY 1") == [("srv-01",), ("srv-02",)]
+
     rid2 = request(w, "revoke", subscription_id=sub_id)
     assert all(r["ok"] for r in drive(grc, evren))
     assert detail(w, rid2)["status"] == "done"
-    assert __import__("yaml").safe_load(consumers_file.read_text())["consumers"] == []
+    assert [c["name"] for c in __import__("yaml").safe_load(consumers_file.read_text())["consumers"]] == ["grc_v2"]
     with psycopg.connect(db_url(dbs["evren"])) as c:
         assert c.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'evren_share_grc'").fetchone()[0] is False
+        assert c.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'evren_share_grc_v2'").fetchone()[0] is True
+    assert read_as(dbs["grc"], roles["grc_reader"], "SELECT count(*) FROM evren_v2.ci") == [(2,)]
+
+
+# --- sözleşme sürüm geçişi (ADR-0018) -----------------------------------------------------------------------------
+
+def test_contract_version_migration_side_by_side(world):
+    """grc_share_v1 → grc_share_v2: yeni bağlantı eskisinin yanında açılır (ayrı rol, ayrı sunucu, ayrı yerel şema);
+    eski parolaya dokunulmaz; eski bağlantı kesilince yenisi çalışmaya devam eder."""
+    w, dbs, roles = world, world["dbs"], world["roles"]
+    grc, _ = grc_producer(w)
+    itsm, _ = itsm_consumer(w)
+    grc.once(catalog=True)
+    spec = {"consumer": "itsm", "producer": "grc", "env": "uretim", "schema": "grc_share_v1",
+            "selection": {"risk": ["risk_id", "title", "severity", "status"]},
+            "purpose": "Olay kaydında ilgili GRC riskini göstermek (ITSM olay modülü)"}
+    rid = request(w, "create", spec=spec)
+    assert all(r["ok"] for r in drive(itsm, grc)) and detail(w, rid)["status"] == "done"
+    sub_id = detail(w, rid)["subscription_id"]
+    pw_v1 = mapping_password(dbs["itsm"], "esm_grc_v1", roles["itsm_reader"])
+
+    # Üretici kırıcı değişikliği yeni sürümde yayımlar: severity → level (ad değişti), yeni sütun score.
+    _admin_exec(dbs["grc"], "CREATE SCHEMA grc_share_v2",
+                "CREATE VIEW grc_share_v2.risk AS SELECT risk_id, title, severity AS level, status, "
+                "length(title) AS score FROM risk_raw",
+                bootstrap.share_schema_sql("grc_share_v2", roles["ag_grc"], "postgres"))
+    grc.once(catalog=True)
+    contracts = {c["schema"]: c for c in w["admin"].get("/api/contracts", params={"app": "grc"}).json()["items"]}
+    v1_id, v2_id = contracts["grc_share_v1"]["id"], contracts["grc_share_v2"]["id"]
+    until = (__import__("datetime").date.today() + __import__("datetime").timedelta(days=90)).isoformat()
+    assert w["demo"].put(f"/api/contracts/{v1_id}/deprecation", json={"until": until}).status_code == 200
+    mig = w["admin"].get(f"/api/subscriptions/{sub_id}/migration").json()
+    assert mig["to"]["id"] == v2_id and mig["stage"] == "not_started"
+    assert {c["column"]: c["status"] for c in mig["columns"]}["severity"] == "missing"
+    assert [a["column"] for a in mig["added"]] == ["level", "score"]
+    assert mig["draft"]["selection"] == {"risk": ["risk_id", "title", "status"]} and mig["draft"]["local_schema"] == "grc_v2"
+
+    # Yeni sürüme yeni bağlantı (dört göz), eski bağlantı çalışırken.
+    draft = {**mig["draft"], "selection": {"risk": ["risk_id", "title", "level", "status"]}}
+    rid_v2 = request(w, "create", spec=draft, justification="grc_share_v2'ye geçiş")
+    reports = drive(itsm, grc)
+    assert [r["ok"] for r in reports] == [True, True, True], reports
+    v2_sub = detail(w, rid_v2)["subscription_id"]
+    assert v2_sub != sub_id
+    old_rows = read_as(dbs["itsm"], roles["itsm_reader"], "SELECT risk_id, severity FROM grc.risk ORDER BY 1")
+    new_rows = read_as(dbs["itsm"], roles["itsm_reader"], "SELECT risk_id, level FROM grc_v2.risk ORDER BY 1")
+    assert old_rows == new_rows == [("R-1", "yüksek"), ("R-2", "orta")]
+    assert mapping_password(dbs["itsm"], "esm_grc_v1", roles["itsm_reader"]) == pw_v1   # eski kimlik bozulmadı
+    pw_v2 = mapping_password(dbs["itsm"], "esm_grc_v2", roles["itsm_reader"])
+    assert pw_v2 != pw_v1 and pw_v2 not in orchestrator_text(w["orc_db"])
+    with psycopg.connect(db_url(dbs["grc"])) as c:
+        granted = {r[0] for r in c.execute("SELECT column_name FROM information_schema.column_privileges "
+                                           "WHERE grantee = 'esm_share_itsm_v2' AND table_schema = 'grc_share_v2'")}
+        leaked = c.execute("SELECT count(*) FROM information_schema.column_privileges WHERE grantee = "
+                           "'esm_share_itsm_v2' AND table_schema = 'grc_share_v1'").fetchone()[0]
+    assert granted == {"risk_id", "title", "level", "status"} and leaked == 0
+    assert w["admin"].get(f"/api/subscriptions/{sub_id}/migration").json()["stage"] == "parallel"
+    sugg = [s for s in w["admin"].get("/api/suggestions").json()["items"] if s["kind"] == "contract_migration"]
+    assert len(sugg) == 1 and sugg[0]["action"] == {"type": "revoke"} and sugg[0]["subscription_id"] == sub_id
+
+    # Tüketici sorgularını taşıdı: eski bağlantı kesilir; yenisi etkilenmez.
+    rid_cut = request(w, "revoke", subscription_id=sub_id, justification="Sorgular grc_v2'ye taşındı")
+    assert all(r["ok"] for r in drive(itsm, grc)) and detail(w, rid_cut)["status"] == "done"
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        read_as(dbs["itsm"], roles["itsm_reader"], "SELECT 1 FROM grc.risk")
+    assert read_as(dbs["itsm"], roles["itsm_reader"], "SELECT count(*) FROM grc_v2.risk") == [(2,)]
+    with psycopg.connect(db_url(dbs["grc"])) as c:
+        login = dict(c.execute("SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname LIKE 'esm\\_share\\_itsm%'"
+                               ).fetchall())
+    assert login == {"esm_share_itsm": False, "esm_share_itsm_v2": True}
+    ov = w["admin"].get(f"/api/contracts/{v1_id}/migration").json()
+    assert ov["subscriptions"] == [] and ov["deadline"]["date"] == until
+    assert [s for s in w["admin"].get("/api/suggestions").json()["items"] if s["kind"] == "contract_migration"] == []
+    itsm.once(catalog=True)
+    grc.once(catalog=True)
+    assert w["admin"].get(f"/api/subscriptions/{v2_sub}/health").json()["health"] == "ok"
 
 
 # --- olumsuz durumlar ---------------------------------------------------------------------------------------------

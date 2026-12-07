@@ -17,3 +17,5 @@ deploy/.env
 node_modules/
 deploy/kurum/*
 !deploy/kurum/README.md
+# CI yapıtı (tools/sbom.py çıktısı)
+sbom.cdx.json

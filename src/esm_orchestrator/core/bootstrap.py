@@ -28,12 +28,24 @@ def producer_sql(database: str, share_schemas: list[str], login_group: str = "es
         f"GRANT {login_group} TO {agent_role} WITH ADMIN OPTION;",
     ]
     for schema in share_schemas:
-        lines += [
-            f"GRANT USAGE ON SCHEMA {schema} TO {agent_role} WITH GRANT OPTION;",
-            f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {agent_role} WITH GRANT OPTION;",
-            f"ALTER DEFAULT PRIVILEGES FOR ROLE {schema_owner} IN SCHEMA {schema} GRANT SELECT ON TABLES TO {agent_role} "
-            "WITH GRANT OPTION;",
-        ]
+        lines += share_schema_lines(schema, agent_role, schema_owner)
     lines += ["-- pg_hba.conf (tüketici sunucularının ağı):",
               f"-- hostssl {database} +{login_group} <tüketici-ağı> scram-sha-256"]
     return "\n".join(lines) + "\n"
+
+
+def share_schema_lines(schema: str, agent_role: str = "esm_agent",
+                       schema_owner: str = "<paylaşım şemasının sahibi>") -> list[str]:
+    """Bir paylaşım şeması için ajanın yetki verme hakkı. Yeni sürüm şeması (ör. grc_share_v2) yayımlanınca üreticinin
+    DBA'sı yalnız bu satırları çalıştırır (ADR-0018); ajan kurulumu yinelenmez."""
+    return [
+        f"GRANT USAGE ON SCHEMA {schema} TO {agent_role} WITH GRANT OPTION;",
+        f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {agent_role} WITH GRANT OPTION;",
+        f"ALTER DEFAULT PRIVILEGES FOR ROLE {schema_owner} IN SCHEMA {schema} GRANT SELECT ON TABLES TO {agent_role} "
+        "WITH GRANT OPTION;",
+    ]
+
+
+def share_schema_sql(schema: str, agent_role: str = "esm_agent", schema_owner: str = "<paylaşım şemasının sahibi>") -> str:
+    return "\n".join([f"-- {schema}: yeni paylaşım şeması için ajan yetkisi (süper kullanıcı ya da şema sahibi çalıştırır)",
+                      *share_schema_lines(schema, agent_role, schema_owner)]) + "\n"

@@ -67,6 +67,10 @@ sade Türkçeyle panelde görünür. Yeniden deneme aynı imzalı planla değil 
    yeni sözleşme sürümü → geçiş; sapma → "yeniden uygula"; sertifika/parola yaşı → döndürme; havuz > bağlantı sınırı → uyarı.
 4. Öneri kabul edilirse sihirbaz hazır dolu açılır; reddedilen öneri gerekçesiyle kapanır ve aynı parmak iziyle yeniden
    açılmaz.
+5. Yeni sözleşme sürümü (ADR-0018): üretici `…_v2` şemasını yayımlayınca geçiş yardımcısı eski sürümdeki bağlantıları,
+   sütun eşlemesini ve "yeni bağlantı" taslağını gösterir (salt okunur). Yeni bağlantı ayrı giriş rolü
+   (`esm_share_<tüketici>_v2`), ayrı yabancı sunucu (`esm_<üretici>_v2`) ve ayrı yerel şemayla eskisinin yanında açılır;
+   tüketici sorgularını taşıyınca eskisi kesilir. Kapanış tarihi yaklaştıkça öneri uyarıya ve kritiğe çıkar.
 
 ### 3. Yeni uygulamanın katılımı
 
@@ -83,7 +87,7 @@ gerçek veriyle yeniden değerlendirilir.
 | `environment` | Ortam: anahtar, ad, üretim mi |
 | `app_instance` | Uygulama × ortam: veritabanı adresi ve adı, ajan, son anlık görüntü |
 | `agent` | Ajan: belirteç özeti, son görülme, sürüm, yetenekler, onay kipi |
-| `contract`, `contract_object`, `contract_column` | Sözleşme (paylaşım şeması ve sürümü), görünümler, sütunlar, veri sınıfı |
+| `contract`, `contract_object`, `contract_column` | Sözleşme (paylaşım şeması ve sürümü), görünümler, sütunlar, veri sınıfı; eskiyen sürümün kapanış tarihi ve notu (ADR-0018) |
 | `subscription`, `subscription_column` | Abonelik (bağlantı) ve seçilen sütunlar |
 | `change_request`, `approval` | Talep, onaylar |
 | `job` | Ajana giden imzalı iş, durum, sonuç |

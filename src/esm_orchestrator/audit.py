@@ -35,6 +35,7 @@ ACTION_LABELS = {
     "password_breached": "Parola sızmış listede çıktı", "notifications_read": "Bildirimler okundu",
     "notification_prefs_changed": "Bildirim tercihi değişti", "notify_test": "Deneme bildirimi",
     "password_change_failed": "Parola değiştirme reddedildi", "audit_exported": "Kayıt dışa aktarıldı",
+    "contract_deprecated": "Sözleşmeye kapanış tarihi verildi", "contract_undeprecated": "Kapanış tarihi kaldırıldı",
 }
 
 

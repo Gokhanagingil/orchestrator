@@ -47,8 +47,14 @@ def share_base(schema: str) -> str:
     return m.group("base") if m else schema
 
 
-def producer_role(consumer_key: str, prefix: str = PRODUCER_ROLE_PREFIX) -> str:
-    return f"{prefix}{consumer_key}"
+def versioned(consumer_key: str, version: int = 1) -> str:
+    """Tüketicinin bir sözleşme sürümündeki kimliği: v1'de yalın anahtar (geriye uyum), sonrakilerde ``grc_v2``.
+    Aynı tüketici iki sürüme yan yana bağlanırken rol, Evren tüketici kaydı ve parola ayrı kalır (ADR-0018)."""
+    return consumer_key if version <= 1 else f"{consumer_key}_v{version}"
+
+
+def producer_role(consumer_key: str, prefix: str = PRODUCER_ROLE_PREFIX, version: int = 1) -> str:
+    return f"{prefix}{versioned(consumer_key, version)}"
 
 
 def server_name(producer_key: str, version: int) -> str:

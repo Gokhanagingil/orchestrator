@@ -87,6 +87,11 @@ class ClassificationIn(Strict):
     note: str = Field(default="", max_length=500)
 
 
+class DeprecationIn(Strict):
+    until: date | None = None          # kapanış tarihi; boş: kaldır (ADR-0018)
+    note: str = Field(default="", max_length=500)
+
+
 class SpecIn(Strict):
     """Bağlantı tanımı. Boş bırakılan yerel şema ve okuyucu roller güvenli öntanımlılarla dolar."""
     consumer: str | None = Field(default=None, pattern=APP)

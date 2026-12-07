@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 12). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 13). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -23,9 +23,11 @@ sahibine yazılır.
 | Sızmış parola denetimi (ADR-0015, ASVS 2.1.7) | Tamam (liste konunca) | Birim + API testleri | Listeyi kurum koyar |
 | Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1) | Tamam | İki uygulama örneği ve eşzamanlı deneme testleri | Kilitleme saldırısı: OIDC ile kapanır |
 | KVKK envanteri ve denetim dışa aktarımı (ADR-0017) | Tamam | API + tarayıcıda indirme testi | — |
-| Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası, SBOM |
+| Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
+| Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
+| SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
-| **Öteki uygulamalardaki düzenlemeler** | **0 / 17 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
+| **Öteki uygulamalardaki düzenlemeler** | **0 / 19 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
 
 Özet: orkestratör tarafı test ortamında pilota hazır. Canlıya geçişi Evren ve GRC tarafındaki düzenlemeler belirliyor;
 bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
@@ -58,6 +60,7 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
   (`check`'te `!` yok).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
 - KVKK kişisel veri envanteri dışa aktarıldı ve veri sorumlusunun envanterine eklendi (Denetim izi → Dışa aktar).
+- Canlıya giden sürümün SBOM'u (CI yapıtı) kurumun açık yönetimi aracına alındı.
 
 ## 3. Yapılacaklar (orkestratör)
 
@@ -68,6 +71,12 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 13, 07.12.2026):
+
+- sözleşme sürüm geçiş yardımcısı: eski sürümdeki bağlantılar, sütun eşlemesi, sihirbaz taslağı, kapanış tarihi,
+  yaklaştıkça öneri ve bildirim (ADR-0018); bu sırada bulunan paylaşılan giriş rolü hatası düzeltildi,
+- SBOM (CycloneDX 1.5) CI yapıtı, yeni araç olmadan (ADR-0019).
 
 Bitti (Adım 12, 07.12.2026):
 
@@ -96,12 +105,11 @@ Bitti (Adım 10, 06–07.12.2026):
 2. **Ajan kimliği için mTLS seçeneği** (ADR-0012). Kurum PKI'si varsa taşıyıcı belirtecin yanında istemci sertifikası.
    *Orkestratörün işi*; sertifika dağıtımı kurumun altyapısında.
 3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
-4. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
-   sürümün kapanış tarihi.
-5. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
-6. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
+4. **Tedarik zinciri (proje sahibinin kararıyla):** imaj imzası (cosign; kurum anahtarı mı, Sigstore mu), kayıt defteri,
+   SBOM'un imaja bağlanması, imaj düzeyinde SBOM ve açık taraması (ADR-0019), sürüm notları.
+5. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
    bağımlılığı).
-7. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
+6. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
    bağlantıya "kes" önerisi. Araştırma gerekiyor: yabancı tablolar `pg_stat_user_tables`'ta sayılmaz.
 
 ### İleride
@@ -123,8 +131,9 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 3. **Evren'de ilk iş E-F3'ü yaptırırdım:** `share_v1` bugün yalnız çalışma dalında. Bütün plan bu dalın `main`'e
    alınmasına dayanıyor.
 4. **Kırıcı değişikliği yeni sürüm şemasıyla yapardım.** Sütun kaldırmak ya da tip değiştirmek `share_v2` demektir;
-   `share_v1` en az 90 gün yaşar. Orkestratörün etki analizi ("kaldırırsam ne olur?") ve öneriler bunu zaten gösteriyor;
-   bu kural iki ekibin sözleşmesine yazılmalı.
+   `share_v1` en az 90 gün yaşar. Geçiş yardımcısı (ADR-0018) yolu gösterir: yeni bağlantı eskisinin yanında açılır,
+   sorgular taşınır, eskisi kesilir. Bu kural iki ekibin sözleşmesine yazılmalı. Tüketici uygulamalar FDW yerel şema
+   adını ayardan okursa (G-F8) geçiş bir ayar değişikliğine iner.
 5. **ITSM'i baştan katılım analiziyle başlatırdım.** `itsm_share_v1` görünümleri tasarım aşamasında yazılmalı (ham tablo
    değil), uygulama rolü süper kullanıcı olmamalı, ajan ilk sürümle gelmeli. Bu, GRC'deki geriye dönük düzeltmeleri
    ITSM'de hiç yaşamamak demektir.
@@ -152,6 +161,12 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 15. **KVKK envanterini orkestratörden alırdım, elle tutmazdım.** Her yeni kişisel veri bağlantısından sonra ve yılda
     bir kez kişisel veri envanterini dışa aktarıp veri sorumlusuna verirdim. "Sınıfın kaynağı: orkestratörün tahmini"
     yazan satırları üretici sahibine onaylatırdım; tahmin tutucudur ama envanterde sahibin kararı olmalı.
+16. **Kapanış tarihini 90 günün altına indirmezdim,** güvenlik açığı dışında. Tüketici ekibinin sorgu taşıması kendi
+    sürüm takvimine bağlıdır; erken tarih ekipleri acele, denenmemiş geçişe iter. Erken kapanış gerekiyorsa (eski
+    görünüm yetkisiz satır gösteriyor gibi) güvenlik onaylayıcısı gerekçesini yazarak verir ve tüketicilere ayrıca haber
+    verirdim.
+17. **İmaj imzasında kurum içi kayıt defteri ve kurum KMS anahtarını seçerdim** (ADR-0019): Sigstore'un kamuya açık
+    günlüğü kurum dışına iz bırakır. SBOM'u imaja tanık olarak bağlar, dağıtımda imzayı doğrulatırdım.
 
 ## 5. Bilinen sınırlar
 
@@ -165,3 +180,6 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 - Sertifikalı FDW eşlemesi tüketicide süper kullanıcı ister (PostgreSQL 16; ADR-0003). Öntanımlı yol SCRAM
   doğrulayıcısıdır.
 - Compose kurulumunda orkestratör ile kendi veritabanı arasında TLS yoktur (aynı makine, iç ağ).
+- Sürüm geçişinde sütun yeniden adlandırması tahmin edilmez; eşlemeyi kişi sihirbazda yapar. Sertifikalı bağlantıda yeni
+  sürümün rolü için yeni sertifika gerekir (ADR-0018).
+- SBOM taban imajın işletim sistemi paketlerini kapsamaz ve imzasızdır (ADR-0019).

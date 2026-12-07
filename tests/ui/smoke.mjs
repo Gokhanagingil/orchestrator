@@ -78,6 +78,25 @@ try {
   await page.getByText('Hiçbir bağlantı etkilenmez.').waitFor();
   step('sözleşme ayrıntısı ve etki analizi');
 
+  // Sürüm geçişi (ADR-0018): üretici sahibi kapanış tarihi verir; tüketici geçişi sihirbazla, eski seçimle başlatır.
+  const grcTest = await (await page.request.get(`${BASE}/api/contracts?app=grc&env=test`)).json();
+  const v1 = grcTest.items.find((c) => c.schema === 'grc_share_v1');
+  const migSid = (await (await page.request.get(`${BASE}/api/contracts/${v1.id}/migration`)).json()).subscriptions[0].id;
+  await page.goto(`${BASE}/#/sozlesme/${v1.id}`);
+  await page.getByRole('heading', { name: 'Sürüm geçişi' }).waitFor();
+  await page.getByRole('link', { name: 'grc_share_v2' }).first().waitFor();
+  await page.getByText('Üretici henüz kapanış tarihi vermedi.').first().waitFor();
+  await page.getByRole('button', { name: 'Kapanış tarihini kaydet' }).click();
+  await page.getByText('Kapanış tarihi kaydedildi; tüketicilere öneri düşer.').waitFor();
+  await page.getByText(/Eski sürümün kapanış tarihi \d{2}\.\d{2}\.\d{4} \((89|90|91) gün kaldı\)/).first().waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/07-surum-gecisi.png`, fullPage: true });
+  await page.getByRole('link', { name: 'Geçişi başlat' }).click();
+  await page.getByRole('heading', { name: 'Yeni sürüme geçiş' }).waitFor();
+  await page.getByText('Sürüm geçişi: grc_share_v1 → grc_share_v2.').waitFor();
+  await page.getByText(/Yeni sürümde olmayan sütunlar: /).waitFor();
+  if (!(await page.locator('input[type=checkbox]:checked').count())) fail('geçiş sihirbazı eski seçimi getirmedi');
+  step('sürüm geçişi: kapanış tarihi verildi, geçiş sihirbazı eski seçimle açıldı');
+
   await page.goto(`${BASE}/#/yeni`);
   await page.getByLabel('Ortam').selectOption('uretim');
   await page.getByLabel('Veriyi okuyacak uygulama (tüketici)').selectOption('itsm');
@@ -183,13 +202,14 @@ try {
   const m = await mctx.newPage();
   watch(m);
   await login(m, 'yonetici', process.env.ADMIN_PW);
-  for (const hash of ['genel', 'katalog', 'yeni', 'talepler', `talep/${code.slice(2)}`, 'katilim', 'uygulamalar', 'denetim', 'yonetim', 'oneriler', 'bildirimler']) {
+  for (const hash of ['genel', 'katalog', 'yeni', 'talepler', `talep/${code.slice(2)}`, 'katilim', 'uygulamalar', 'denetim', 'yonetim', 'oneriler', 'bildirimler',
+    `sozlesme/${v1.id}`, `baglanti/${migSid}`, `yeni?migrate=${migSid}`]) {
     await m.goto(`${BASE}/#/${hash}`);
     await m.locator('main h1').first().waitFor();
     await m.waitForTimeout(150);
     await noOverflow(m, hash);
   }
-  if (SHOTS) await m.screenshot({ path: `${SHOTS}/07-mobil-talep.png`, fullPage: true });
+  if (SHOTS) await m.screenshot({ path: `${SHOTS}/08-mobil-talep.png`, fullPage: true });
   step('mobil (375 px): yatay taşma yok');
   if (problems.length) fail(problems.join('\n'));
   console.log('TAMAM');

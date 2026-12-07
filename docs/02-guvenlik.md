@@ -94,7 +94,8 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
   "ajan görünmüyor" önerisi ve denetim izindeki yenileme kayıtlarıyla görünür, yeniden kayıtla kapanır.
 - İmza anahtarı sızarsa güven bildirimi de imzalanabilir; acil yenileme (KURULUM.md §9) eski anahtarı hemen emekliye
   ayırır, sıradaki anahtarı almamış ajanlara açık anahtar elle dağıtılır (ADR-0013).
-- İmaj imzası (cosign) ve SBOM yayımı yok.
+- İmaj imzası (cosign) ve kayıt defteri yok: proje sahibinin kararı (ADR-0019). SBOM CI yapıtıdır; taban imajın işletim
+  sistemi paketlerini kapsamaz.
 - ~~Sızmış parola denetimi (ASVS 2.1.7) yok~~ → ADR-0015 (kurum listeyi koyduğunda). OIDC ile yerel hesaplar acil
   durum hesabına inecek.
 - Bildirim e-postası ve kanal iletisi kurumun e-posta/Teams altyapısından geçer; içerikleri (başlık: talep numarası,
@@ -144,4 +145,15 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Raporla sırrın ya da iş verisinin dışarı çıkması | Rapor yalnız orkestratör kaydından; plan, SQL, doğrulayıcı, parola özeti girmez; dosyalarda aranır | `test_exports_end_to_end` |
 | Büyük raporla bellek ya da veritabanı yorma | Rapor başına 50.000 satır; aşılırsa işaretlenir; tarih aralığı | kod incelemesi |
 | Dosyanın tarayıcı önbelleğinde kalması | `Cache-Control: no-store`; dosya bellekte oluşturulup indirilir | `test_exports_end_to_end` |
+
+## Tehditler ve önlemler (sözleşme sürüm geçişi ve SBOM, ADR-0018–0019)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Yeni sürüme bağlanırken eski bağlantının parolasının değişmesi ya da eskisinin kesilmesinin yenisini kapatması (kesinti) | Giriş rolü ve Evren tüketici kaydı sürüm başına (`…_v2`); yabancı sunucu ve kullanıcı eşlemesi zaten sürüm başına; v1 adları değişmedi | `test_v2_plan_uses_its_own_role_and_v1_revoke_does_not_touch_it`, `test_evren_v2_consumer_entry_is_separate`, `test_contract_version_migration_side_by_side` (eski parola değişmedi, v1 kesilince v2 sağlıklı) |
+| Yeni sürüm rolünün eski şemada ya da fazladan sütunda yetki alması | Yetki yalnız talepte seçilen sütunlara ve yalnız yeni şemada; geçiş talebi de dört gözlü ve doğrulamalı (kısıtlı sütun taşınamaz, kişisel veri güvenlik onayı ister) | `test_contract_version_migration_side_by_side` (v2 rolünün v1'de yetkisi yok), `test_column_map_marks_removed_changed_restricted_and_added` |
+| Yardımcının kendi başına erişim değiştirmesi | Yardımcı salt okunur; taslak sihirbazı doldurur; yeni bağlantı ve kesme dört gözlü talep; tarih gelince hiçbir şey kesilmez | tasarım (ADR-0009, ADR-0018); `test_deprecation_rules_views_suggestions_and_notifications` |
+| Kapanış tarihiyle tüketicilere baskı ya da yetkisiz duyuru | Yalnız üretici sahibi ya da güvenlik onaylayıcısı; yeni sürüm yayımda olmalı; en erken 90 gün, daha erkeni yalnız güvenlik onaylayıcısı ve gerekçeyle; oturum + CSRF + denetim izi | `test_deprecation_rules_views_suggestions_and_notifications` |
+| Yeniden adlandırılan sütunun sessizce yanlış eşlenmesi | Ad tahmini yok; eski ad "yok", yeni ad "eklenen" olarak gösterilir, seçimi kişi yapar | `test_column_map_marks_removed_changed_restricted_and_added` |
+| Bileşen envanteri olmadan açığa geç tepki | Her koşuda CycloneDX SBOM (sürüm, özet, ağaç, taban imaj); kilit dosyasıyla bire bir | `test_components_match_the_lock_files_with_hashes`, `test_dependency_graph_is_closed_and_rooted_at_the_app` |
 

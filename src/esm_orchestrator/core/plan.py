@@ -36,8 +36,10 @@ class Plan:
 
 
 def producer_role(sub: Subscription, producer: Instance) -> str:
+    """Üreticideki giriş rolü: tüketici ve sözleşme sürümü başına bir tane (ADR-0018). İki sürüm aynı rolü paylaşsaydı
+    yeni sürümün kurulumu rolün parolasını değiştirip eski sürümü koparır, eskisinin kesilmesi yenisini kapatırdı."""
     prefix = "evren_share_" if producer.adapter == "evren" else producer.role_prefix
-    return names.producer_role(sub.consumer, prefix)
+    return names.producer_role(sub.consumer, prefix, sub.version)
 
 
 def server(sub: Subscription) -> str:
@@ -70,8 +72,10 @@ def _credential_op(sub: Subscription, producer: Instance, stage: str = "apply") 
 def _producer_ops(sub: Subscription, producer: Instance, selection: dict[str, list[str]],
                   with_verifier: bool) -> list[dict[str, Any]]:
     if producer.adapter == "evren":
-        op: dict[str, Any] = {"op": "evren_consumer", "name": sub.consumer, "description": sub.purpose[:300],
-                              "connection_limit": sub.connection_limit}
+        op: dict[str, Any] = {"op": "evren_consumer", "name": names.versioned(sub.consumer, sub.version),
+                              "description": sub.purpose[:300], "connection_limit": sub.connection_limit}
+        if sub.version > 1:                  # v1 kaydı eskisiyle aynı kalır; sonraki sürüm şemasını açıkça söyler (E-F9)
+            op["schema"] = sub.schema
         for key in ("classes", "customers", "retired", "provider"):
             if key in sub.scope:
                 op[key] = sub.scope[key]
@@ -179,7 +183,7 @@ def _modify(old: Subscription, new: Subscription, contract, consumer, producer) 
 
 def _revoke(sub: Subscription, producer: Instance) -> Plan:
     if producer.adapter == "evren":
-        producer_ops = [{"op": "evren_consumer_remove", "name": sub.consumer}]
+        producer_ops = [{"op": "evren_consumer_remove", "name": names.versioned(sub.consumer, sub.version)}]
     else:
         producer_ops = [{"op": "share_disable", "role": producer_role(sub, producer), "schemas": [sub.schema]}]
     consumer_ops: list[dict[str, Any]] = [{"op": "drop_foreign_table", "schema": sub.local_schema, "name": o}

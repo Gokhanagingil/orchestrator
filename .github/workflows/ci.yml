@@ -38,7 +38,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" npx --no-install playwright install --with-deps chromium
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests tools
       - name: PostgreSQL hazır mı
         run: |
           for i in $(seq 1 60); do docker exec pg pg_isready -U postgres -h 127.0.0.1 && exit 0; sleep 1; done
@@ -62,6 +62,15 @@ jobs:
         run: bandit -q -r src -ll -ii
       - name: Bağımlılık açıkları (pip-audit)
         run: pip-audit -r requirements/app.txt -r requirements/build.txt --require-hashes --disable-pip
+      - name: SBOM (CycloneDX 1.5; kilitli bağımlılıklar ve taban imaj; yeni araç yok, ADR-0019)
+        run: SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python tools/sbom.py --output sbom.cdx.json
+      - name: SBOM iş yapıtı (yalnız bu çalıştırmanın yapıtı; kayıt defterine ya da dışarıya yayım yok)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (node24)
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Tarayıcı testi bağımlılık açıkları (npm audit, yalnız kilit dosyası)
         working-directory: tests/ui
         run: npm audit --package-lock-only --audit-level=moderate

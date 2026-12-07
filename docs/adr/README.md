@@ -21,3 +21,5 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0015](0015-sizmis-parola-denetimi.md) | Sızmış parola denetimi kurumun sıralı SHA-1 listesinde ikili aramayla; dışarıya istek yok; parola belirlerken kapalı başarısızlık, girişte zorunlu değişim |
 | [0016](0016-paylasimli-deneme-siniri.md) | Paylaşımlı deneme sınırı: PostgreSQL'de anahtar başına tek satırlık kova (GCRA); giriş istemci ağı başına, parola değiştirme kullanıcı başına; bütün örneklerde ortak |
 | [0017](0017-denetim-disa-aktarimi.md) | Denetim dışa aktarımı: KVKK kişisel veri envanteri, talep ve onay geçmişi, denetim izi; CSV (BOM, `;`, formül kaçışı); POST + CSRF, yetkili roller, her dışa aktarma denetim izinde |
+| [0018](0018-sozlesme-surum-gecisi.md) | Sözleşme sürüm geçişi: sürüm başına giriş rolü ve Evren kaydı; yeni bağlantı eskisinin yanında, sonra eskisinin kesilmesi; salt okunur yardımcı; en az 90 günlük kapanış tarihi; yaklaştıkça öneri ve bildirim |
+| [0019](0019-sbom.md) | SBOM: kilitli bağımlılıklardan ve taban imajdan CycloneDX 1.5 (yeni araç yok), CI yapıtı; imaj imzası ve kayıt defteri proje sahibinin kararı |

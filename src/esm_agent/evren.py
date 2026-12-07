@@ -59,6 +59,10 @@ def apply_ops(cfg: AgentConfig, ops: list[dict[str, Any]]) -> dict[str, Any]:
                     entry[key] = op[key]
                 else:
                     entry.pop(key, None)
+            if "schema" in op:              # v2 ve sonrası: Evren aracı bu şemaya yetki verir (E-F9)
+                entry["schema"] = op["schema"]
+            else:
+                entry.pop("schema", None)
             if op.get("verifier"):
                 entry["password_verifier"] = op["verifier"]
             elif "password_verifier" not in entry:

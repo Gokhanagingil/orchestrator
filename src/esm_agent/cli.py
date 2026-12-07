@@ -86,11 +86,24 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
-    from .bootstrap import consumer_sql, producer_sql
+    from esm_orchestrator.core import names
+
+    from .bootstrap import consumer_sql, producer_sql, share_schema_sql
+    if args.side == "share-schema":             # yeni sözleşme sürümü: yalnız bu şema için ajan yetkisi (ADR-0018)
+        schemas = args.share_schema or []
+        if not schemas or any(names.share_version(s) is None for s in schemas):
+            print("hata: --share-schema sürüm ekli paylaşım şeması olmalı (ör. grc_share_v2)", file=sys.stderr)
+            return 2
+        print("".join(share_schema_sql(s, args.agent_role, args.schema_owner) for s in schemas))
+        return 0
+    if not args.database:
+        print("hata: --database gerekli", file=sys.stderr)
+        return 2
     if args.side == "consumer":
-        print(consumer_sql(args.database, args.reader_role or []))
+        print(consumer_sql(args.database, args.reader_role or [], args.agent_role))
     else:
-        print(producer_sql(args.database, args.share_schema or []))
+        print(producer_sql(args.database, args.share_schema or [], agent_role=args.agent_role,
+                           schema_owner=args.schema_owner))
     return 0
 
 
@@ -106,10 +119,13 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--config", required=True)
         sp.set_defaults(fn=fn)
     b = sub.add_parser("bootstrap-sql", help="tek seferlik veritabanı kurulum betiği")
-    b.add_argument("side", choices=["consumer", "producer"])
-    b.add_argument("--database", required=True)
+    b.add_argument("side", choices=["consumer", "producer", "share-schema"],
+                   help="share-schema: yeni sürüm paylaşım şeması için yalnız ajan yetkisi")
+    b.add_argument("--database")
     b.add_argument("--reader-role", action="append")
     b.add_argument("--share-schema", action="append")
+    b.add_argument("--agent-role", default="esm_agent")
+    b.add_argument("--schema-owner", default="<paylaşım şemasının sahibi>")
     b.set_defaults(fn=cmd_bootstrap)
     args = p.parse_args(argv)
     return args.fn(args)

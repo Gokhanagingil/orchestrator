@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import ratelimit, sessions
-from ..services import agents, catalog, dispatch, export, governance, identity, requests
+from ..services import agents, catalog, dispatch, export, governance, identity, migration, requests
 from ..services.errors import ServiceError, forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -202,7 +202,8 @@ def _contract_summary(row: dict[str, Any]) -> dict[str, Any]:
             classes[c["classification"]] = classes.get(c["classification"], 0) + 1
     return {"id": row["id"], "app": row["app"], "env": row["env"], "schema": row["schema_name"], "version": row["version"],
             "status": row["status"], "objects": len(objs), "columns": sum(len(o["columns"]) for o in objs),
-            "classes": classes, "last_seen_at": row["last_seen_at"]}
+            "classes": classes, "last_seen_at": row["last_seen_at"],
+            "deprecation_date": row["deprecation_date"] if row["status"] == "deprecated" else None}
 
 
 @router.get("/contracts")
@@ -227,6 +228,17 @@ def set_classification(contract_id: int, obj: str, column: str, body: schemas.Cl
     return {"ok": True}
 
 
+@router.get("/contracts/{contract_id}/migration")
+def contract_migration(contract_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """Sürüm geçişi: yeni sürüm, farklar, kapanış tarihi ve eski sürümde kalan bağlantılar (salt okunur; ADR-0018)."""
+    return migration.overview(ctx.conn, ctx.actor, contract_id)
+
+
+@router.put("/contracts/{contract_id}/deprecation")
+def set_deprecation(contract_id: int, body: schemas.DeprecationIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return migration.set_deadline(ctx.conn, ctx.actor, contract_id, body.until, body.note)
+
+
 @router.get("/subscriptions")
 def subscriptions(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     rows = ctx.conn.execute(
@@ -243,7 +255,13 @@ def subscription_detail(sub_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]
         raise not_found("Bağlantı")
     history = ctx.conn.execute("SELECT id, kind, status, requested_by, created_at FROM orc.change_request "
                                "WHERE subscription_id = %s ORDER BY id DESC", (sub_id,)).fetchall()
-    return {**row, "requests": history}
+    return {**row, "requests": history, "migration": migration.brief(ctx.conn, row)}
+
+
+@router.get("/subscriptions/{sub_id}/migration")
+def subscription_migration(sub_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """Tek bağlantının yeni sürüme geçişi: sütun eşlemesi, notlar ve sihirbaz taslağı. Hiçbir şey yazmaz."""
+    return migration.for_subscription(ctx.conn, sub_id)
 
 
 # ---------------------------------------------------------------------------------------------------- talepler

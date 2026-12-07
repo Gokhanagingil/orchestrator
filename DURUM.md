@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -31,6 +31,9 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Sızmış parola denetimi kurumun sıralı SHA-1 listesinde, dışarıya istek göndermeden (ADR-0015).
 - Deneme sınırı PostgreSQL'de, bütün örneklerde ortak; parola değiştirme de sınırlı (ADR-0016).
 - Denetim dışa aktarımı: KVKK kişisel veri envanteri, talep geçmişi, denetim izi; CSV, formül kaçışlı (ADR-0017).
+- Sözleşme sürüm geçişi: yeni bağlantı eskisinin yanında (sürüm başına giriş rolü), sonra eskisinin kesilmesi; yardımcı
+  salt okunur; kapanış tarihi en az 90 gün (ADR-0018).
+- SBOM: kilitli bağımlılıklardan CycloneDX 1.5, CI yapıtı; imaj imzası ve kayıt defteri proje sahibinin kararı (ADR-0019).
 
 ## Yapılanlar
 
@@ -228,6 +231,35 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     - Bütün eylemlerin özetle sabit olduğunu bir test denetliyor.
   - Testler: 251 (deneme sınırı 4 — iki ayrı uygulama örneği ve iki havuzdan eşzamanlı 40 deneme —, dışa aktarma 3,
     iş akışı 1; tarayıcı testinde talep geçmişi CSV olarak indirilip içeriği denetleniyor). Güvenlik taramaları temiz.
+- **Adım 13 (07.12.2026): sözleşme sürüm geçiş yardımcısı, SBOM.**
+  - **İtiraz / hata düzeltmesi:** önce plan ve ajan tarafında sürüm değişiminin nasıl uygulandığını koddan doğruladım.
+    Yabancı sunucu sürüm taşıyordu (`esm_grc_v2`), ama üreticideki giriş rolü yalnız tüketici başınaydı
+    (`esm_share_itsm`; Evren'de tek kayıt `grc`). v2'ye yeni bağlantı açmak rolün parolasını değiştirip **v1'i
+    koparırdı**; v1'i kesmek **v2'yi de kapatırdı**. Henüz hiçbir yerde v2 olmadığı için canlı etkisi yok. Düzeltme:
+    v2 ve sonrasında giriş rolü ve Evren tüketici kaydı sürüm ekli (`esm_share_itsm_v2`, `grc_v2` + `schema`); v1
+    adları değişmedi (geriye uyum). Evren aracı için E-F9 yazıldı.
+  - Geçiş yardımcısı (ADR-0018), salt okunur:
+    - Eski sürüme bağlı etkin bağlantılar ve aşamaları (başlamadı, talep açık, iki sürüm yan yana).
+    - Sütun eşlemesi: aynı ad ve tip taşınır; tipi değişen taşınır ve işaretlenir; kaldırılan, kısıtlı ve kişisel veriye
+      yükselen işaretlenir; yeniden adlandırma tahmin edilmez.
+    - Bağlantı başına "yeni bağlantı" taslağı (`?migrate=` ile sihirbaz dolu açılır): amaç, roller, kapsam eskisinden;
+      yerel şema `grc_v2`. Talep yine dört gözlüdür.
+    - Eski sürümün kapanış tarihi: üretici sahibi en az 90 gün; daha erkeni yalnız güvenlik onaylayıcısı, gerekçeyle.
+      Geri alınabilir; denetim izinde. Tarih erişim değiştirmez; orkestratör hiçbir şeyi kendisi kesmez.
+    - Öneri (`contract_migration`): "yeni sürüme geçin" ya da "iki sürüm yan yana, eskisini kesin"; 60 gün kala uyarı,
+      14 gün kala kritik; uyarı ve kritik tüketici sahiplerine bildirilir.
+    - Genel üreticide yeni şema için DBA'nın bir kez çalıştıracağı üç satır panelde ve
+      `esm-agent bootstrap-sql share-schema` ile.
+    - Bu hangi uygulamanın işi? Sorguları tüketici taşır (G-F8: yerel şema adı ayardan okunsun); şemayı üretici
+      kaldırır; orkestratör yolu gösterir.
+  - SBOM (ADR-0019): `tools/sbom.py` (yalnız standart kitaplık) hash'li kilit dosyalarından ve Dockerfile'dan CycloneDX
+    1.5 üretir: çalışma zamanı paketleri (purl, SHA-256), derleme araçları, taban imaj özeti, bağımlılık ağacı.
+    Yeniden üretilebilir. CI `security` işinde `sbom-cyclonedx` yapıtı (90 gün; `upload-artifact` v7.0.2 özetle sabit).
+    CycloneDX 1.5 katı şema doğrulayıcısıyla geliştirmede denetlendi. İmaj imzası (cosign), kayıt defteri ve imaj
+    düzeyinde SBOM dışarıya yayım ya da yeni altyapı olduğu için yapılmadı; proje sahibinin kararı olarak yazıldı.
+  - Testler: 264, atlanan yok (sürüm geçişi 8 — PostgreSQL'de kapanış kuralları, görünümler, öneri ve bildirim —, gerçek
+    `postgres_fdw` ile yan yana v1 → v2 geçişi: genel üretici ve Evren; SBOM 4; tarayıcı testinde kapanış tarihi ve
+    geçiş sihirbazı). Güvenlik taramaları temiz.
 
 ## Bilinen eksikler
 
@@ -238,10 +270,12 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   Teams kanalları gerçek kurum sunucularıyla denenmedi (yerel HTTPS ve SMTP test sunucularıyla denendi).
 - Sızmış parola denetimi kurum listeyi koyduğunda çalışır; liste indirme ve güncelleme kurumun işidir.
 - Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar. Sağlayıcı seçimi proje sahibinin kararı (Entra ID mi?).
-- Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
+- Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8/E-F9 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
-- İmaj imzası ve SBOM yok.
+- İmaj imzası ve kayıt defteri yok (proje sahibinin kararı, ADR-0019); SBOM taban imajın işletim sistemi paketlerini
+  kapsamaz.
+- Sürüm geçişinde yeniden adlandırılan sütunu kişi eşler; sertifikalı bağlantıda yeni sürüm rolü yeni sertifika ister.
 - Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
 
@@ -249,8 +283,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
-3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve SBOM, sözleşme sürüm
-   geçiş yardımcısı.
+3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve kayıt defteri (karar
+   bekleniyor), kullanım ölçümü, ajan için mTLS seçeneği.
 
 ## Proje sahibinden beklenenler
 
@@ -266,3 +300,5 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   adresi, gerekirse vekil sunucu ve kurum CA'sı. Bunlar verilince KURULUM.md §10'daki adımlarla bağlanır ve panelden
   deneme bildirimiyle sınanır.
 - Sızmış parola listesinin (HIBP "SHA-1, ordered by hash" ya da kurumun kendi listesi) indirilip sunucuya konması.
+- İmaj imzası ve kayıt defteri kararı (ADR-0019): kurum içi kayıt defteri mi GHCR mı; cosign kurum anahtarıyla mı
+  (önerim) Sigstore ile mi (kamuya açık günlük); imaj düzeyinde SBOM ve açık taraması için araç.

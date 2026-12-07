@@ -18,7 +18,7 @@ from ..core import catalog as core_catalog
 from ..core import names
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
-from . import catalog, governance
+from . import catalog, governance, migration
 from .errors import forbidden, invalid, not_found
 from .requests import spec_to_sub
 
@@ -28,7 +28,7 @@ KIND_LABELS = {
     "drift": "Sapma", "credential_age": "Parola yaşı", "health": "Bağlantı sağlığı", "agent_offline": "Ajan",
     "no_agent": "Ajan yok", "tls": "TLS", "failed_request": "Başarısız talep", "waiting_agent": "Ajan bekleniyor",
     "orphan": "Sahipsiz bağlantı", "classification_review": "Veri sınıfı", "demo_account": "Demo hesabı",
-    "unused_contract": "Kullanılmayan sözleşme", "agent_token": "Ajan belirteci",
+    "unused_contract": "Kullanılmayan sözleşme", "agent_token": "Ajan belirteci", "contract_migration": "Sürüm geçişi",
 }
 DEFAULTS = governance.SPECS["insights"].defaults        # eşikler panelden dört gözle değişir (ADR-0011)
 
@@ -85,7 +85,7 @@ def drift(conn: Any, s: dict[str, Any], sub: Any, contract: Any, producer: dict[
 def _subscriptions(conn: Any) -> list[dict[str, Any]]:
     return conn.execute(
         "SELECT s.*, c.id AS contract_id, c.status AS contract_status, c.instance_id AS producer_instance, "
-        "c.schema_name, c.version, ci.app AS consumer_app, ci.env FROM orc.subscription s "
+        "c.schema_name, c.version, c.deprecation_date, ci.app AS consumer_app, ci.env FROM orc.subscription s "
         "JOIN orc.contract c ON c.id = s.contract_id JOIN orc.app_instance ci ON ci.id = s.consumer_instance").fetchall()
 
 
@@ -99,6 +99,7 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
     en = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM orc.environment")}
     now = datetime.now(UTC)
     contracts: dict[int, Any] = {}
+    successors: dict[int, Any] = {}
     instances = {r["id"]: r for r in catalog.list_instances(conn)}
     for s in _subscriptions(conn):
         if s["status"] not in ("active", "broken"):
@@ -117,6 +118,11 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
                                "olsam: üretici sahibiyle yeni sürüme (ör. _v2) geçişi planlar, sonra bu bağlantıyı keserdim.",
                                f"orphan:{sid}", sub.consumer, sid, s["contract_id"], {"type": "revoke"}))
             continue
+        # Sürüm geçişi (ADR-0018): sözleşmenin yeni sürümü yayımda.
+        if s["contract_id"] not in successors:
+            successors[s["contract_id"]] = migration.successor(conn, catalog.get_contract(conn, s["contract_id"]))
+        if successors[s["contract_id"]] is not None:
+            out += _migration(conn, s, sub, who, successors[s["contract_id"]], nm)
         # Sapma: tüketici ve üreticideki gerçek durum.
         drifts = drift(conn, s, sub, contract, instances.get(s["producer_instance"]), snaps)
         breaking = [d for d in drifts if d.code.startswith("contract_")]
@@ -181,6 +187,37 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
                                f"health:{sid}:{s['health']}:{detail.get('code', '')}", sub.consumer, sid,
                                s["contract_id"]))
     return out
+
+
+def _migration(conn: Any, s: dict[str, Any], sub: Any, who: str, succ: dict[str, Any], nm: dict[str, str]) -> list[Finding]:
+    """Eski sürümdeki bağlantı için tek öneri: geçiş başlamadıysa "yeni sürüme geçin", iki sürüm yan yanaysa "eskisini
+    kesin". Kapanış tarihi yaklaştıkça önem artar; önem parmak izine girer, böylece kapatılmış bilgi önerisi tarih
+    yaklaşınca uyarı olarak yeniden açılır. Yeni sürüm talebi açıksa öneri üretilmez (eylem zaten sürüyor)."""
+    succ_sub = migration.successor_subscription(conn, s["consumer_instance"], succ["id"])
+    st = migration.stage(s["status"], succ_sub)
+    deadline = s["deprecation_date"] if s["contract_status"] == "deprecated" else None
+    sev, days = migration.urgency(deadline)
+    if deadline is None:
+        when = " Üretici henüz kapanış tarihi vermedi."
+    elif days is not None and days < 0:
+        when = f" Eski sürümün kapanış tarihi ({deadline:%d.%m.%Y}) geçti; üretici şemayı her an kaldırabilir."
+    else:
+        when = f" Eski sürümün kapanış tarihi {deadline:%d.%m.%Y} ({days} gün kaldı)."
+    sid = s["id"]
+    if st == "not_started":
+        return [Finding("contract_migration", sev, f"{who}: {succ['schema_name']} yayımlandı, yeni sürüme geçin",
+                        f"{nm.get(sub.producer, sub.producer)} {sub.schema} yerine {succ['schema_name']} yayımladı.{when} "
+                        "Ben olsam: geçiş yardımcısıyla yeni sürüme bağlantı talebi açar (eski bağlantı çalışmaya devam "
+                        "eder), tüketici ekibine sorgularını yeni şemaya taşıtır, sonra eski bağlantıyı keserdim.",
+                        f"migrate:{sid}:{succ['id']}:{sev}", sub.consumer, sid, s["contract_id"], {"type": "migrate"})]
+    if st == "parallel":
+        local = (succ_sub["applied_spec"] or succ_sub["spec"]).get("local_schema")
+        return [Finding("contract_migration", sev, f"{who}: iki sürüm yan yana, taşıma bitince eski bağlantıyı kesin",
+                        f"Yeni sürüm bağlantısı (B-{succ_sub['id']}, yerel şema {local}) çalışıyor.{when} Tüketici "
+                        f"sorgularını {local} şemasına taşıdıysa eski bağlantı için kesme talebi açın.",
+                        f"migratecut:{sid}:{succ_sub['id']}:{sev}", sub.consumer, sid, s["contract_id"],
+                        {"type": "revoke"})]
+    return []
 
 
 def _rules_platform(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[str, Any]], allow_demo: bool,

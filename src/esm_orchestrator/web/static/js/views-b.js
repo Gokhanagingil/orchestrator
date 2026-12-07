@@ -1,12 +1,23 @@
 // Görünümler (2): katalog, bağlantılar, bağlantı sihirbazı, talepler, onay kutusu, denetim izi, yönetim.
 import {
   api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, confirmDialog, hasRole, owns,
-  kv, link, lower, loading, download,
+  kv, link, lower, loading, download, copyButton,
 } from './lib.js';
 import { notifySection } from './views-c.js';
 
 const CLASS_HELP = { public: 'Genel', internal: 'İç kullanım', personal: 'Kişisel veri (KVKK): güvenlik onayı ve amaç gerekir', restricted: 'Kısıtlı: paylaşılamaz' };
 const SOURCE = { owner: 'üretici sahibinin kararı', producer: 'üreticinin beyanı', guess: 'orkestratörün tahmini' };
+const day = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('.') : '—');
+const NOTICE = { critical: 'bad', warning: 'warn', info: 'info' };
+function deadlineText(dl) {
+  if (!dl || !dl.date) return 'Üretici henüz kapanış tarihi vermedi.';
+  const left = dl.days_left < 0 ? 'geçti' : `${dl.days_left} gün kaldı`;
+  return `Eski sürümün kapanış tarihi ${day(dl.date)} (${left}).${dl.note ? ` Not: ${dl.note}` : ''}`;
+}
+function countsText(c) {
+  const parts = [[c.same, 'aynen'], [c.type_changed, 'tipi değişti'], [(c.missing || 0) + (c.object_missing || 0), 'yok'], [c.restricted, 'kısıtlı'], [c.became_personal, 'kişisel veriye yükseldi']];
+  return parts.filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(', ') || '—';
+}
 
 // ------------------------------------------------------------------------------------------------ katalog
 
@@ -20,7 +31,7 @@ export async function catalogView(main, route) {
       { label: 'Uygulama', key: 'app' }, { label: 'Ortam', key: 'env' }, { label: 'Paylaşım şeması', render: (c) => link(`#/sozlesme/${c.id}`, c.schema) },
       { label: 'Görünüm / sütun', render: (c) => `${c.objects} / ${c.columns}` },
       { label: 'Veri sınıfları', render: (c) => h('span', { class: 'row' }, Object.entries(c.classes).map(([k, n]) => badge(k, `${badge(k).textContent} ${n}`))) },
-      { label: 'Durum', render: (c) => badge(c.status) }, { label: 'Son görülme', render: (c) => ago(c.last_seen_at) },
+      { label: 'Durum', render: (c) => (c.deprecation_date ? badge('deprecated', `Kapanış ${day(c.deprecation_date)}`) : badge(c.status)) }, { label: 'Son görülme', render: (c) => ago(c.last_seen_at) },
     ], data.items.filter((c) => !term || lower(`${c.app} ${c.env} ${c.schema}`).includes(term)), (c) => { location.hash = `#/sozlesme/${c.id}`; }));
   };
   q.addEventListener('input', draw);
@@ -31,7 +42,7 @@ export async function catalogView(main, route) {
 
 export async function contractDetail(main, route) {
   const id = route.args[0];
-  const [c, use] = await Promise.all([api('GET', `/api/contracts/${id}`), api('GET', `/api/contracts/${id}/usage`)]);
+  const [c, use, mig] = await Promise.all([api('GET', `/api/contracts/${id}`), api('GET', `/api/contracts/${id}/usage`), api('GET', `/api/contracts/${id}/migration`)]);
   const usage = use.usage;
   const impactBox = h('div');
   const showImpact = async (obj, col) => {
@@ -46,7 +57,8 @@ export async function contractDetail(main, route) {
   const canClassify = c.can_classify;
   mount(main, h('p', { class: 'small' }, link('#/katalog', '← Katalog')),
     h('h1', {}, `${c.app} · ${c.schema}`), h('p', { class: 'lead' }, `${c.env} ortamı · sürüm ${c.version} · ${c.objects} görünüm, ${c.columns} sütun · son görülme ${ago(c.last_seen_at)}`),
-    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: `#/yeni?producer=${c.app}&env=${c.env}&schema=${c.schema}` }, 'Bu veriye bağlantı iste')),
+    mig.successor ? null : h('div', { class: 'row' }, h('a', { class: 'btn primary', href: `#/yeni?producer=${c.app}&env=${c.env}&schema=${c.schema}` }, 'Bu veriye bağlantı iste')),
+    migrationSection(mig, c.can_classify, () => contractDetail(main, route)),
     c.content.objects.map((o) => section(`${o.name}${o.description ? ` — ${o.description}` : ''}`, table([
       { label: 'Sütun', render: (col) => h('div', {}, h('strong', {}, col.name), col.description ? h('div', { class: 'small muted' }, col.description) : null) },
       { label: 'Tip', key: 'type' },
@@ -58,6 +70,48 @@ export async function contractDetail(main, route) {
     c.changes.length ? section('Değişiklik geçmişi', table([{ label: 'Tarih', render: (x) => fmtDate(x.detected_at) }, { label: 'Değişiklik', key: 'kind' },
       { label: 'Nesne', render: (x) => [x.object_name, x.column_name].filter(Boolean).join('.') }, { label: 'Eski → yeni', render: (x) => `${x.old_value || '—'} → ${x.new_value || '—'}` },
       { label: '', render: (x) => (x.breaking ? badge('critical', 'Kırıcı') : null) }], c.changes)) : null);
+}
+
+// Sürüm geçişi (ADR-0018): yardımcı hiçbir şeyi değiştirmez; adımlar dört gözlü taleplerdir.
+function migrationSection(m, isOwner, reload) {
+  if (!m.successor) {
+    if (m.predecessors.length) {
+      return h('div', { class: 'notice info' }, 'Bu sürüm şunların yerine geçer: ', m.predecessors.map((p, i) => [i ? ', ' : '',
+        link(`#/sozlesme/${p.id}`, p.schema), p.live ? ` (${p.live} bağlantı hâlâ eski sürümde)` : ' (eski sürümde bağlantı kalmadı)']));
+    }
+    return isOwner ? h('details', { class: 'small' }, h('summary', {}, 'Kırıcı değişiklik mi gerekiyor? Yeni sürüm yayımlayın'),
+      h('p', { class: 'muted' }, `Değişikliği bu şemada yapmayın: yeni sürümü ${m.next_schema} adıyla yayımlayın. Ajan katalog gönderince burada geçiş yardımcısı açılır; tüketiciler yan yana geçer, sonra eski sürüm kalkar.`),
+      m.share_sql ? [h('p', { class: 'muted' }, 'Şemayı açtıktan sonra ajanın yetki verebilmesi için bir kez çalıştırın (ajan kurulumu yinelenmez):'), code(m.share_sql), copyButton(m.share_sql)] : null) : null;
+  }
+  const dl = m.deadline;
+  const action = (s) => {
+    const mine = owns(s.consumer) || hasRole('admin');
+    if (s.stage === 'not_started') return mine ? link(`#/yeni?migrate=${s.id}`, 'Geçişi başlat') : h('span', { class: 'muted' }, 'Tüketici sahibi başlatır');
+    if (s.stage === 'requested') return s.request_id ? link(`#/talep/${s.request_id}`, `T-${s.request_id}`) : link(`#/baglanti/${s.successor_subscription_id}`, `B-${s.successor_subscription_id}`);
+    return mine ? link(`#/baglanti/${s.id}?islem=revoke`, 'Eskisini kes') : link(`#/baglanti/${s.successor_subscription_id}`, `B-${s.successor_subscription_id}`);
+  };
+  let form = null;
+  if (m.can_set_deadline) {
+    const date = h('input', { type: 'date', min: m.early_allowed ? new Date().toISOString().slice(0, 10) : m.min_date, max: m.max_date, value: dl.date || m.min_date, required: true });
+    const note = h('input', { type: 'text', maxlength: 500, value: dl.note || '', placeholder: 'Ör. v2 özet görünümünü ekler; v1 Mart sonunda kalkar.' });
+    const save = async (until) => {
+      try { await api('PUT', `/api/contracts/${m.contract.id}/deprecation`, { until, note: note.value }); toast(until ? 'Kapanış tarihi kaydedildi; tüketicilere öneri düşer.' : 'Kapanış tarihi kaldırıldı.'); reload(); } catch (err) { toast(err.message, true); }
+    };
+    form = h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(date.value); } },
+      field('Eski sürümün kapanış tarihi', date, m.early_allowed ? `Öntanımlı en erken ${day(m.min_date)} (90 gün). Daha erkeni gerekçe ister.` : `Tüketicilere en az 90 gün: en erken ${day(m.min_date)}.`),
+      field('Tüketicilere not', note),
+      h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary' }, 'Kapanış tarihini kaydet'),
+        dl.date ? h('button', { type: 'button', onclick: () => save(null) }, 'Kapanış tarihini kaldır') : null));
+  }
+  return section('Sürüm geçişi',
+    h('div', { class: `notice ${NOTICE[dl.severity] || 'info'}` }, 'Yeni sürüm yayımda: ', link(`#/sozlesme/${m.successor.id}`, m.successor.schema), `. ${deadlineText(dl)}`),
+    m.changes.length ? h('details', {}, h('summary', {}, `Sürümler arasındaki farklar (${m.changes.length})`),
+      h('ul', { class: 'plain' }, m.changes.map((x) => h('li', {}, x.text, x.breaking ? [' ', badge('critical', 'Kırıcı')] : null)))) : null,
+    m.subscriptions.length ? table([{ label: 'Tüketici', render: (s) => link(`#/baglanti/${s.id}`, s.consumer_name) }, { label: 'Ortam', key: 'env' },
+      { label: 'Sütunlar', render: (s) => countsText(s.counts) }, { label: 'Aşama', render: (s) => s.stage_label }, { label: '', render: action }], m.subscriptions)
+      : h('div', { class: 'notice ok' }, 'Eski sürümde etkin bağlantı kalmadı; üretici şemayı kaldırabilir.'),
+    h('p', { class: 'small muted' }, 'Sıra: yeni sürüme yeni bağlantı (eski çalışmaya devam eder) → tüketici sorgularını yeni yerel şemaya taşır → eski bağlantı kesilir. Her adım dört gözlü taleptir; orkestratör sorgulara dokunmaz.'),
+    form);
 }
 
 function classSelect(id, obj, col) {
@@ -102,6 +156,7 @@ export async function subscriptionDetail(main, route) {
     h('h1', {}, `${spec.consumer} ← ${spec.producer} (${spec.env})`),
     h('div', { class: 'row' }, badge(s.status), badge(s.health)),
     hl.detail && hl.detail.label ? h('div', { class: 'notice bad' }, h('strong', {}, hl.detail.label), hl.detail.message ? ` — ${hl.detail.message}` : '') : null,
+    migrationBanner(s.migration, id, canAct),
     canAct && live ? h('div', { class: 'row' },
       h('a', { class: 'btn', href: `#/yeni?modify=${id}` }, 'Sütunları değiştir'),
       h('button', { type: 'button', onclick: () => newRequest('rotate', id, 'Kimlik bilgisini yenile', 'Yeni parola tüketici ajanında üretilir; kimse görmez. Bağlantı kesintisiz sürer.') }, 'Parolayı yenile'),
@@ -122,6 +177,18 @@ export async function subscriptionDetail(main, route) {
   if (op === 'revoke' && canAct && live) newRequest('revoke', id, 'Bağlantıyı kes', 'Önce üreticide erişim kapanır.', true);
 }
 
+function migrationBanner(m, id, canAct) {
+  if (!m) return null;
+  const next = {
+    not_started: canAct ? h('a', { class: 'btn primary', href: `#/yeni?migrate=${id}` }, 'Yeni sürüme geç') : null,
+    requested: m.request_id ? link(`#/talep/${m.request_id}`, `Yeni sürüm talebi: T-${m.request_id}`) : null,
+    parallel: [link(`#/baglanti/${m.successor_subscription_id}`, `Yeni sürüm bağlantısı: B-${m.successor_subscription_id}`), '. Sorgular taşınınca bu bağlantıyı kesin.'],
+  }[m.stage];
+  return h('div', { class: `notice ${NOTICE[m.deadline.severity] || 'info'}` },
+    h('strong', {}, `Bu bağlantı ${m.from.schema} sürümünde; yeni sürüm ${m.to.schema} yayımda. `), deadlineText(m.deadline), ' ',
+    h('span', {}, `Aşama: ${m.stage_label}. `), next);
+}
+
 // ------------------------------------------------------------------------------------------------ sihirbaz
 
 const STEPS = ['Uygulamalar', 'Paylaşım', 'Sütunlar', 'Amaç', 'Önizleme'];
@@ -137,6 +204,12 @@ export async function wizard(main, route) {
     Object.assign(w, { kind: 'modify', sid: Number(modify), step: 2 });
     w.spec = JSON.parse(JSON.stringify(spec));
   }
+  const migrate = route.query.get('migrate');
+  if (migrate) {             // yeni sürüme geçiş: taslak yardımcıdan, talep yine "yeni bağlantı" ve dört gözlü (ADR-0018)
+    w.migration = await api('GET', `/api/subscriptions/${migrate}/migration`);
+    Object.assign(w, { step: 2, spec: JSON.parse(JSON.stringify(w.migration.draft)) });
+  }
+  const firstStep = w.kind === 'modify' || w.migration ? 2 : 0;
   const body = h('div');
   const steps = h('ol', { class: 'wizard-steps', 'aria-label': 'Adımlar' });
   const draw = async () => {
@@ -146,7 +219,7 @@ export async function wizard(main, route) {
     body.querySelector('select, input, textarea, button.primary')?.focus();
   };
   const nav = (canNext, nextLabel = 'İleri') => h('div', { class: 'row' },
-    w.step > (w.kind === 'modify' ? 2 : 0) ? h('button', { type: 'button', onclick: () => { w.step -= 1; draw(); } }, 'Geri') : null,
+    w.step > firstStep ? h('button', { type: 'button', onclick: () => { w.step -= 1; draw(); } }, 'Geri') : null,
     h('button', { type: 'submit', class: 'primary', disabled: !canNext }, nextLabel));
   const form = (children, onNext) => h('form', { class: 'panel', onsubmit: (e) => { e.preventDefault(); onNext(); } }, children);
 
@@ -190,11 +263,18 @@ export async function wizard(main, route) {
     if (!summary) throw new Error('Sözleşme bulunamadı.');
     w.contract = await api('GET', `/api/contracts/${summary.id}`);
     const msg = h('div');
+    const m = w.migration;
+    const fresh = new Set((m?.added || []).map((a) => `${a.object}.${a.column}`));
     const boxes = w.contract.content.objects.map((o) => h('fieldset', {}, h('legend', {}, `${o.name}${o.description ? ` — ${o.description}` : ''}`),
       h('div', { class: 'cols' }, o.columns.map((c) => h('label', { class: 'check' },
         h('input', { type: 'checkbox', 'data-obj': o.name, value: c.name, disabled: c.classification === 'restricted', checked: (w.spec.selection[o.name] || []).includes(c.name) }),
-        h('span', {}, c.name, ' ', c.classification !== 'internal' ? badge(c.classification) : null, c.description ? h('span', { class: 'small muted' }, ` ${c.description}`) : null))))));
-    mount(body, form([h('h2', {}, 'Hangi sütunlar gerekli?'),
+        h('span', {}, c.name, ' ', c.classification !== 'internal' ? badge(c.classification) : null, fresh.has(`${o.name}.${c.name}`) ? badge('info', 'yeni') : null,
+          c.description ? h('span', { class: 'small muted' }, ` ${c.description}`) : null))))));
+    const migNote = m ? h('div', { class: 'notice info' },
+      h('strong', {}, `Sürüm geçişi: ${m.from.schema} → ${m.to.schema}. `),
+      `Eski bağlantıdaki sütunlar işaretli geldi (${countsText(m.counts)}). Yeni yerel şema: ${w.spec.local_schema}; eski bağlantı siz kesene kadar çalışır.`,
+      m.notes.length ? h('ul', { class: 'plain' }, m.notes.map((n) => h('li', {}, n))) : null) : null;
+    mount(body, form([h('h2', {}, 'Hangi sütunlar gerekli?'), migNote,
       h('p', { class: 'muted' }, 'Yalnız işinizin gerektirdiği sütunları seçin. Kişisel veri güvenlik onayı ister; kısıtlı sütun paylaşılamaz. Seçmediğiniz sütun tüketicide hiç görünmez.'),
       boxes, msg, nav(true)], () => {
       const sel = {};
@@ -249,7 +329,7 @@ export async function wizard(main, route) {
     }));
   }
 
-  mount(main, h('h1', {}, w.kind === 'modify' ? 'Bağlantı değişikliği' : 'Yeni veri bağlantısı'),
+  mount(main, h('h1', {}, w.kind === 'modify' ? 'Bağlantı değişikliği' : w.migration ? 'Yeni sürüme geçiş' : 'Yeni veri bağlantısı'),
     h('p', { class: 'lead' }, 'Adım adım: kim kimin verisini okuyacak, hangi sütunlar, neden. Sonunda ne olacağını sade dille ve SQL olarak görürsünüz; onaydan sonra ajanlar uygular. DBA gerekmez.'),
     steps, body);
   await draw();

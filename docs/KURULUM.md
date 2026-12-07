@@ -511,6 +511,32 @@ yazılır. Dosya Türkçe Excel'de doğrudan açılır (`;` ayraç, UTF-8). Kiş
 saklanır. KVKK envanteri güncellenirken (yılda en az bir kez ve her yeni kişisel veri bağlantısından sonra) envanter
 dosyası alınıp veri sorumlusunun envanterine eklenir.
 
+**Sözleşmenin yeni sürümü (ADR-0018).** Üretici kırıcı değişikliği (sütun ya da görünüm kaldırma, tip değiştirme)
+var olan paylaşım şemasında yapmaz; yeni sürüm şeması açar (`grc_share_v1` → `grc_share_v2`). Sıra:
+
+1. Üretici yeni şemayı ve görünümlerini açar. Genel üreticide DBA, ajanın bu şemada yetki verebilmesi için bir kez üç
+   satır çalıştırır. Satırları sözleşme ekranındaki **Kırıcı değişiklik mi gerekiyor?** bölümü gösterir; ajan
+   sunucusunda gerçek rol adlarıyla: `esm-agent bootstrap-sql share-schema --share-schema grc_share_v2 --agent-role
+   <ajan rolü> --schema-owner <şemanın sahibi>`. Ajan ayarındaki `share_schemas` (ör. `grc_share_v*`) yeni şemayı
+   kapsamalı. Evren'de bu işi Evren aracı yapar (E-F9).
+2. Ajan katalogu gönderince eski sözleşmenin ekranında **Sürüm geçişi** bölümü açılır. Üretici sahibi eski sürüme
+   **kapanış tarihi** verir (en erken 90 gün; daha erkenini yalnız güvenlik onaylayıcısı, gerekçeyle).
+3. Her tüketici **Geçişi başlat** ile yeni sürüme yeni bağlantı talebi açar. Sihirbaz eski seçimi, amacı ve rolleri
+   getirir; kaldırılan ve tipi değişen sütunları gösterir. Eski bağlantı çalışmaya devam eder; yenisi ayrı yerel şemada
+   (`grc_v2`) açılır.
+4. Tüketici ekibi sorgularını yeni yerel şemaya taşır (en kolayı şema adını ayardan okumak; G-F8), sonra eski bağlantı
+   için kesme talebi açar.
+5. Eski sürümde bağlantı kalmayınca ("kullanılmayan sözleşme" önerisi) ya da kapanış tarihinden sonra üretici eski şemayı
+   kaldırır.
+
+Kapanış tarihi yaklaştıkça (60 gün, 14 gün) öneri uyarıya ve kritiğe çıkar, tüketici sahiplerine bildirilir. Orkestratör
+tarih gelince hiçbir bağlantıyı kendisi kesmez.
+
+**Yazılım malzeme listesi (SBOM, ADR-0019).** CI her koşuda CycloneDX 1.5 SBOM üretir; GitHub'da ilgili çalıştırmanın
+**Artifacts** bölümünde `sbom-cyclonedx` adıyla 90 gün durur. Elle: `python tools/sbom.py --output sbom.cdx.json`.
+Listede çalışma zamanı Python paketleri (sürüm, özet), derleme araçları ve taban imaj (özetiyle) vardır; taban imajın
+işletim sistemi paketleri yoktur. Kurumun açık yönetimi aracı (Dependency-Track vb.) dosyayı doğrudan alır.
+
 **Birden çok sunucu.** Orkestratör aynı veritabanına bağlı birden çok örnekle çalışabilir. Giriş denemesi sınırı,
 hesap kilidi, bildirim türetme ve gönderimi örnekler arasında ortaktır (ADR-0014, ADR-0016). Yük dengeleyicide yapışkan
 oturum gerekmez: oturum veritabanındadır.
@@ -637,6 +663,9 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Deneme bildirimi: "Gönderilemedi: SMTP 535" | SMTP kullanıcı adı ya da parolası yanlış | `smtp_password` dosyasını ve `ORC_SMTP_USERNAME`'i düzeltin, yeniden başlatın |
 | Deneme bildirimi: "TLS hatası" | SMTP/webhook sertifikası kurum içi CA ile imzalı | `ORC_NOTIFY_CA_FILE` ile kurum CA paketini verin |
 | Deneme bildirimi: "HTTP 302 (yönlendirme izlenmez)" ya da "HTTP 404" | Webhook adresi eskimiş ya da yanlış | Teams iş akışındaki adresi yeniden kopyalayıp `webhook_url` dosyasına yazın |
+| Kapanış tarihi: "en erken … olabilir" | Tüketicilere en az 90 gün tanınır (ADR-0018) | Daha uzak tarih verin; güvenlik gerekçesiyle erken kapanışı güvenlik onaylayıcısı verir |
+| Kapanış tarihi: "Önce yeni sürüm yayımlanmalı" | Aynı taban adlı daha yeni sürüm katalogda yok | Yeni şemayı açın, ajan ayarındaki `share_schemas` kapsasın, katalog gönderilsin |
+| Yeni sürüm bağlantısı yoklamada "permission denied for schema grc_share_v2" | DBA yeni şema için ajan yetki satırlarını çalıştırmadı (Evren'de: E-F9 yok) | Sözleşme ekranındaki satırları çalıştırın; talebi yeniden deneyin |
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 
 ---

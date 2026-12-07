@@ -89,6 +89,36 @@ def _has_playwright() -> bool:
 REQUIRE_BROWSER = os.environ.get("ORC_REQUIRE_BROWSER") == "1"
 
 
+def _seed_version_migration(conn) -> None:
+    """Test ortamında GRC grc_share_v2'yi de yayımlar (bir sütun kaldırılmış) ve ITSM'in v1'e etkin bir bağlantısı olur:
+    tarayıcı testi sürüm geçişi ekranlarını gezer (ADR-0018). Bağlantı ajan uygulamış gibi yazılır; gerçek akış e2e'de."""
+    import copy
+    import json
+
+    from esm_orchestrator.services import catalog
+    from esm_orchestrator.tools.seed import grc_snapshot
+
+    snap = grc_snapshot()
+    v2 = copy.deepcopy(snap["shares"][0])
+    v2["schema"] = "grc_share_v2"
+    first = v2["objects"][0]
+    removed = first["columns"].pop()["name"]
+    snap["shares"].append(v2)
+    grc_test = catalog.find_instance(conn, "grc", "test")
+    catalog.ingest_snapshot(conn, "kurulum", grc_test["id"], snap)
+    v1 = catalog.find_contract(conn, "grc", "test", "grc_share_v1")
+    obj = next(o for o in v1["content"]["objects"] if o["name"] == first["name"])
+    cols = [c["name"] for c in obj["columns"] if c["classification"] == "internal"][:3]
+    cols += [removed] if removed not in cols else []
+    spec = {"consumer": "itsm", "producer": "grc", "env": "test", "schema": "grc_share_v1",
+            "selection": {obj["name"]: cols}, "local_schema": "grc", "reader_roles": ["itsm_app"], "connection_limit": 10,
+            "auth": "scram", "purpose": "Olay ekranında ilgili riski göstermek (ITSM olay modülü)", "scope": {}}
+    itsm_test = catalog.find_instance(conn, "itsm", "test")
+    conn.execute("INSERT INTO orc.subscription (consumer_instance, contract_id, status, spec, applied_spec, health, "
+                 "created_by) VALUES (%s, %s, 'active', %s, %s, 'ok', 'kurulum')",
+                 (itsm_test["id"], v1["id"], json.dumps(spec), json.dumps(spec)))
+
+
 @requires_pg
 @pytest.mark.skipif(not REQUIRE_BROWSER and not _has_playwright(),
                     reason="Node ya da Playwright yok (tarayıcı testi atlandı; cd tests/ui && npm ci)")
@@ -105,6 +135,7 @@ def test_browser_smoke(orc_db, tmp_path):
     passwords = {u: secrets.token_urlsafe(12) + "-Gel1" for u in ("yonetici", "demo.onayci")}
     with psycopg.connect(orc_db, row_factory=dict_row) as conn:
         seed(conn, passwords)
+        _seed_version_migration(conn)
         conn.commit()
 
     port = _free_port()

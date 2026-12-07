@@ -9,6 +9,7 @@ function suggestionCard(s, onChange) {
   const a = s.action || {};
   if (s.subscription_id) actions.push(link(`#/baglanti/${s.subscription_id}`, 'Bağlantıyı aç'));
   if (a.type === 'modify' && s.subscription_id) actions.push(link(`#/yeni?modify=${s.subscription_id}`, 'Değişiklik talebi hazırla'));
+  if (a.type === 'migrate' && s.subscription_id) actions.push(link(`#/yeni?migrate=${s.subscription_id}`, 'Geçişi başlat'));
   if (a.type === 'rotate' && s.subscription_id) actions.push(link(`#/baglanti/${s.subscription_id}?islem=rotate`, 'Kimlik yenileme talebi'));
   if (a.type === 'revoke' && s.subscription_id) actions.push(link(`#/baglanti/${s.subscription_id}?islem=revoke`, 'Kesme talebi'));
   if (a.type === 'open_request') actions.push(link(`#/talep/${a.request_id}`, `T-${a.request_id} ayrıntısı`));

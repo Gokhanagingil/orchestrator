@@ -28,6 +28,7 @@ LOCK_KEY = 0x45534D4F52430004            # aynı anda tek türetme (birden çok 
 MAX_ATTEMPTS = 8                         # ~1 dk, 2, 4 … 64 dk: yaklaşık iki saat sonra ölü
 LEASE = timedelta(minutes=5)
 SUGGESTION_KINDS = ("failed_request", "agent_token")   # kritik olmasa da bildirilen öneriler
+WARNING_KINDS = ("contract_migration",)                 # uyarı düzeyinden itibaren bildirilenler (kapanış yaklaşıyor)
 KIND_LABELS = {"approval": "Onay bekleyen talep", "setting": "Ayar değişikliği", "suggestion": "Öneri",
                "key": "İmza anahtarı", "test": "Deneme"}
 _CTRL = re.compile(r"[\x00-\x1f\x7f]+")
@@ -92,7 +93,8 @@ def derive(conn: Any, keys: tuple[str, str | None, tuple[str, ...]] | None = Non
                 mine[t.key] = Item(t.kind, t.severity, t.title.replace("Onay bekleyen", "Kararınızı bekleyen", 1),
                                    t.link, t.key)
     for s in conn.execute("SELECT id, kind, severity, app, action FROM orc.suggestion WHERE status = 'open' AND "
-                          "(severity = 'critical' OR kind = ANY(%s)) ORDER BY id", (list(SUGGESTION_KINDS),)).fetchall():
+                          "(severity = 'critical' OR kind = ANY(%s) OR (severity = 'warning' AND kind = ANY(%s))) ORDER BY id",
+                          (list(SUGGESTION_KINDS), list(WARNING_KINDS))).fetchall():
         scope = apps.get(s["app"], s["app"]) if s["app"] else "Platform"
         label = insights.KIND_LABELS.get(s["kind"], s["kind"])
         rid = (s["action"] or {}).get("request_id")

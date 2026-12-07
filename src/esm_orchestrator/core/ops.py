@@ -47,7 +47,7 @@ SPEC: dict[str, dict[str, Any]] = {
     # --- üretici (Evren bağdaştırıcısı: Evren'in kendi aracını sürer; ADR-0004 madde 4)
     "evren_consumer": {"side": PRODUCER, "fields": {
         "name": "app", "description": "text", "classes?": "idents", "customers?": "customers", "retired?": "bool",
-        "provider?": "bool", "connection_limit": "int:1:200", "verifier?": "verifier"}},
+        "provider?": "bool", "connection_limit": "int:1:200", "verifier?": "verifier", "schema?": "schema"}},
     "evren_consumer_remove": {"side": PRODUCER, "fields": {"name": "app"}},
 }
 
