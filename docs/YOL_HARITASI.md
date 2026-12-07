@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 16). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 17). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -24,7 +24,7 @@ sahibine yazılır.
 | Sızmış parola denetimi (ADR-0015, ASVS 2.1.7) | Tamam (liste konunca) | Birim + API testleri | Listeyi kurum koyar |
 | Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1) | Tamam | İki uygulama örneği ve eşzamanlı deneme testleri | Kilitleme saldırısı: OIDC ile kapanır |
 | KVKK envanteri ve denetim dışa aktarımı (ADR-0017) | Tamam | API + tarayıcıda indirme testi | — |
-| Veri sınıfı düşürmenin dört gözü, sınıf mandalı (ADR-0022) | Tamam | Birim, PostgreSQL (panel, üretici beyanı, tahmin, yeni sürüm), tarayıcı | Sınıfın kaynağı Evren'de E-F6, GRC'de G-F9 |
+| Veri sınıfı düşürmenin dört gözü, sınıf mandalı, sahip kararının tabanı (ADR-0022, ADR-0023) | Tamam | Birim, PostgreSQL (panel, üretici beyanı, tahmin, yeni sürüm, kaynağın sıkılaşması), tarayıcı | Sınıfın kaynağı Evren'de E-F6, GRC'de G-F9 |
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
 | Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi, geçiş ekranında son okuma (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
@@ -74,6 +74,15 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 17, 07.12.2026):
+
+- sahip kararının tabanı: karar verildiği andaki kaynak sınıfı saklanır; kaynak değişip karardan sıkı bir sınıf
+  bildirirse sıkılaştırma hemen uygulanır ve karar kalkar; listede kaynağın sınıfını seçmek kaynağa döndürür
+  (ADR-0023),
+- katalogdaki sınıf beyanı doğrulanıyor (bilinmeyen değer reddedilir),
+- uygulamanın gezilebilir tanıtım sürümü (claude.ai artifact; gerçek arayüz, kaydedilmiş sentetik yanıtlar; üretim aracı
+  `tools/demo/build.py`, arayüz değişince yeniden çalıştırılır).
 
 Bitti (Adım 16, 07.12.2026):
 
@@ -215,7 +224,8 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
   uyarısı bildirim üretmez; panelde öneri olarak kalır.
 - Veri sınıfı tahmini kurallıdır ve tutucudur (ör. `phone_model` kişisel sayılır); düzeltmeyi üretici sahibi yapar.
   Kişisel ya da kısıtlı sınıftan düşürme güvenlik onayı bekler (ADR-0022). Sütun kaldırılıp yeniden eklenirse yeni
-  sütun sayılır ve tabanı yoktur; sahip kararı üreticinin sonraki daha sıkı beyanını gölgeler (sahip yükseltir).
+  sütun sayılır ve tabanı yoktur. Sahip kararı kalkınca sahibe ayrı bildirim gitmez (denetim izinde ve sözleşmede
+  görünür; ADR-0023).
 - Üreticinin satır kapsamı (Evren sınıf ve müşteri kapsamı) Evren'in kendi aracıyla denetlenir; orkestratör Evren'in
   kaydını görmez.
 - Sertifikalı FDW eşlemesi tüketicide süper kullanıcı ister (PostgreSQL 16; ADR-0003). Öntanımlı yol SCRAM

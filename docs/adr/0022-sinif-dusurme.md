@@ -97,8 +97,8 @@ paylaşılır ve envantere girmez. Onaya bağlamak, güvenlik onaylayıcısına 
 - **Sınırlar:**
   - Sütun kaldırılıp yeniden eklenirse yeni sütun sayılır ve taban yoktur. Kaldırma kırıcı değişikliktir, denetim izine
     ve sözleşme geçmişine düşer; tüketici bağlantısı bozulur. Yeni sütun tahminle ya da beyanla başlar.
-  - Sahip kararı (`orc.column_class`) üreticinin sonraki daha sıkı beyanını gölgeler. Bu, Adım 16'dan önceki
-    davranıştır. Sahip kararını geri almak için bugün ayrı bir yol yoktur: sahip sütunu beyanla aynı sınıfa yükseltir.
+  - ~~Sahip kararı (`orc.column_class`) üreticinin sonraki daha sıkı beyanını gölgeler.~~ → ADR-0023: karar
+    verildiği andaki kaynak sınıfını taban olarak saklar; kaynak değişip daha sıkı bir sınıf bildirirse karar kalkar.
   - Mandal, sınıfı yalnız orkestratörde tutar. Üreticinin veritabanındaki gerçek veri değişmez. Sınıfı düşük beyan
     eden üretici, verinin kendisinden sorumludur.
   - Güvenlik onaylayıcısı yoksa öneriler bekler. Kurulumda en az bir gerçek güvenlik onaylayıcısı gerekir. Demo hesap

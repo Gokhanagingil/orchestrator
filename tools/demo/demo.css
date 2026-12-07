@@ -1,0 +1,5 @@
+/* Tanıtım şeridi: gerçek arayüzün üstünde, sentetik veri ve "kaydedilmez" uyarısı. */
+.demo-bar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;
+  padding:8px max(3vw,12px);font:14px/1.4 system-ui,sans-serif;background:#1f3b57;color:#fff}
+.demo-bar strong{font-weight:700}
+.demo-bar code{background:rgba(255,255,255,.15);padding:1px 5px;border-radius:4px}

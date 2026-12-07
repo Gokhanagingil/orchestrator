@@ -230,7 +230,10 @@ try {
   await page.goto(`${BASE}/#/sozlesme/${v1.id}`);
   await page.getByRole('heading', { name: 'Sürüm geçişi' }).waitFor();
   if ((await page.getByLabel('risk.owner veri sınıfı', { exact: true }).inputValue()) !== 'internal') fail('onaylanan düşürme uygulanmadı');
-  step('sözleşmede sütun artık İç (sahip kararı)');
+  // Sahip kararının tabanı (ADR-0023): kaynağın bildirdiği sınıf kararın altında ve listede "(kaynak)" diye görünür.
+  await page.getByText('üretici sahibinin kararı · kaynak Kişisel veri bildiriyor').first().waitFor();
+  if (!(await page.getByLabel('risk.owner veri sınıfı', { exact: true }).locator('option', { hasText: 'Kişisel veri (kaynak)' }).count())) fail('kaynağın sınıfı listede işaretli değil');
+  step('sözleşmede sütun artık İç (sahip kararı; kaynak Kişisel veri bildiriyor)');
   await page.goto(`${BASE}/#/denetim`);
   await page.getByRole('heading', { name: 'Dışa aktar (CSV)' }).waitFor();
   const [dl] = await Promise.all([page.waitForEvent('download'),

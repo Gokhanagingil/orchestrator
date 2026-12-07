@@ -758,6 +758,7 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 | Sözleşmede sütunun kaynağı "önceki sınıf korunuyor"; üretici daha düşük sınıf bildiriyor | Kişisel ya da kısıtlı sınıftan düşüş güvenlik onayı bekliyor ya da reddedildi (ADR-0022) | **Onay kutusu → Veri sınıfı düşürmeleri** (güvenlik onaylayıcısı); reddedildiyse beyanı üretici sahibiyle konuşun. Onaylanana kadar eski sınıf geçerlidir |
 | Veri sınıfını düşürünce "onaya gönderildi" çıkıyor, sınıf değişmiyor | Kişisel ya da kısıtlı sınıftan düşürme dört gözlüdür | Öneren dışında bir güvenlik onaylayıcısı karar verir; öneren geri çekebilir |
+| Sahibin verdiği sınıf kendiliğinden kalktı; sütunda "sahip kararı (…) kalktı: kaynak daha sıkı sınıf bildirdi" | Üretici sütunu, sahibin karar verdiği andakinden daha sıkı beyan etti ya da tahmin sıkılaştı (ADR-0023) | Bu bilinçli bir sıkılaştırmadır; denetim izinde "Sahip kararı kalktı" kaydı vardır. Yeniden düşürmek gerekiyorsa sahibe ve güvenlik onaylayıcısına gerekçeyle sorun; düşüş dört gözlüdür |
 
 ---
 

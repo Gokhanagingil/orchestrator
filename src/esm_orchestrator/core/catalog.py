@@ -42,6 +42,51 @@ def contracts_from_snapshot(app: str, env: str, snap: dict[str, Any],
     return out
 
 
+def source_classes(snap: dict[str, Any]) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """Kaynağın bildirdiği sınıf, sahip kararından bağımsız: (şema, görünüm, sütun) → (sınıf, kaynak). Kaynak üreticinin
+    beyanıdır (``producer``, Evren'de E-F6); beyan yoksa orkestratörün tahmini (``guess``)."""
+    out: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for share in snap.get("shares") or []:
+        for obj in share.get("objects") or []:
+            for col in obj.get("columns") or []:
+                declared = col.get("classification")
+                if declared in classify.ORDER:
+                    out[(share.get("schema", ""), obj["name"], col["name"])] = (declared, "producer")
+                else:
+                    out[(share.get("schema", ""), obj["name"], col["name"])] = (
+                        classify.guess(col["name"], col.get("description", "")).classification, "guess")
+    return out
+
+
+def resolve_overrides(rows: dict[tuple[str, str, str], tuple[str, str | None]],
+                      sources: dict[tuple[str, str, str], str]
+                      ) -> tuple[dict[tuple[str, str, str], str], list[tuple[tuple[str, str, str], str, str]],
+                                 dict[tuple[str, str, str], str]]:
+    """Sahip kararının tabanı (ADR-0023). ``rows``: anahtar → (sahip kararı, taban); ``sources``: anahtar → kaynağın şimdi
+    bildirdiği sınıf. Döner: (geçerli kararlar, kalkan kararlar [(anahtar, karar, kaynak)], tabanı doldurulacaklar).
+
+    - Kaynak tabandaysa (sahip bu bildirimi görerek karar verdi) karar geçerlidir; karar daha düşük olsa bile.
+    - Kaynak tabandan farklı ve karardan daha sıkıysa karar kalkar: sıkılaştırma her zaman hemen uygulanır.
+    - Kaynak tabandan farklı ama karardan sıkı değilse karar geçerlidir.
+    - Taban yoksa (eski karar) bugünkü kaynak taban olur; davranış değişmez.
+    - Sütun bu katalogda yoksa karar olduğu gibi kalır."""
+    keep: dict[tuple[str, str, str], str] = {}
+    superseded: list[tuple[tuple[str, str, str], str, str]] = []
+    backfill: dict[tuple[str, str, str], str] = {}
+    for key, (decided, basis) in rows.items():
+        source = sources.get(key)
+        if source is None:
+            keep[key] = decided
+        elif basis is None:
+            backfill[key] = source
+            keep[key] = decided
+        elif source != basis and classify.ORDER.index(source) > classify.ORDER.index(decided):
+            superseded.append((key, decided, source))
+        else:
+            keep[key] = decided
+    return keep, superseded, backfill
+
+
 def hold_downgrades(contract: Contract, previous: dict[tuple[str, str], str]
                     ) -> tuple[Contract, list[tuple[str, str, str, str]]]:
     """Sınıf mandalı (ADR-0022). ``previous``: (görünüm, sütun) → yürürlükteki sınıf (aynı sözleşmenin son içeriği ya da

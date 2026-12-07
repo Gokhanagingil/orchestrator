@@ -173,17 +173,14 @@ def decide(conn: Any, who: Actor, change_id: int, verdict: str, note: str, *, is
         status, action, summary = "stale", "class_change_stale", f"{where}: düşürme uygulanmadı, sınıf öneriden sonra değişti"
     else:
         status, action, summary = "applied", "class_change_applied", f"{where}: {change} (onaylayan {who.username})"
-        if row["source"] == "owner" and not is_catalog(row["proposed_by"]):   # sahip kararı kalıcıdır
-            conn.execute(
-                "INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, note, "
-                "set_by) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (instance_id, schema_name, object_name, "
-                "column_name) DO UPDATE SET classification = EXCLUDED.classification, note = EXCLUDED.note, "
-                "set_by = EXCLUDED.set_by, set_at = now()",
-                (contract["instance_id"], contract["schema_name"], row["object_name"], row["column_name"],
-                 row["new_class"], row["note"], row["proposed_by"]))
+        reason = f"düşürme güvenlik onaylayıcısınca onaylandı ({who.username})"
+        if row["source"] == "owner" and not is_catalog(row["proposed_by"]):   # sahip kararı kalıcıdır (ADR-0023)
+            from .catalog import record_owner_class  # döngüsel içe aktarmayı önler
+            record_owner_class(conn, contract["instance_id"], contract["schema_name"], row["object_name"], target,
+                               row["new_class"], row["note"], row["proposed_by"], reason)
+        else:
+            target.update(classification=row["new_class"], class_source=row["source"], class_reason=reason)
         content = contract["content"]
-        target.update(classification=row["new_class"], class_source=row["source"],
-                      class_reason=f"düşürme güvenlik onaylayıcısınca onaylandı ({who.username})")
         conn.execute("UPDATE orc.contract SET content = %s WHERE id = %s",
                      (json.dumps(content, ensure_ascii=False), contract["id"]))
     _close(conn, change_id, status, who.username, note or None)

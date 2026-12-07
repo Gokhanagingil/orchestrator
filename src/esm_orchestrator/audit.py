@@ -39,6 +39,7 @@ ACTION_LABELS = {
     "class_change_proposed": "Sınıf düşürme önerildi", "class_change_applied": "Sınıf düşürüldü",
     "class_change_rejected": "Sınıf düşürme reddedildi", "class_change_withdrawn": "Sınıf düşürme geri çekildi",
     "class_change_stale": "Sınıf düşürme önerisi eskidi",
+    "classification_override_superseded": "Sahip kararı kalktı (kaynak sıkılaştırdı)",
 }
 
 

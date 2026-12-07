@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -322,3 +323,94 @@ def test_service_guards(env):
                                source="producer", by=classes.catalog_actor("evren", "uretim")) is None
         rows = conn.execute("SELECT id, status FROM orc.class_change WHERE contract_id = %s", (cid,)).fetchall()
     assert rows == [{"id": first["id"], "status": "pending"}]
+
+
+# ------------------------------------------------------------------------------- sahip kararının tabanı (ADR-0023)
+
+def _override(env, col="owned_by_name"):
+    with _db(env) as conn:
+        return conn.execute("SELECT classification, basis, set_by FROM orc.column_class WHERE column_name = %s",
+                            (col,)).fetchone()
+
+
+def test_owner_decision_keeps_basis_and_yields_to_stricter_source(env):
+    _security_approver(env)
+    cid = _contract_id(env)
+    demo, sec = client(env), client(env)
+    login(demo, "demo.onayci", DEMO_PW)
+    login(sec, "guvenlik", SEC_PW)
+
+    # Onaylı düşürme (tahmin kişisel → sahip İç): kaynak aynı kaldıkça geçerli.
+    change = demo.put(URL.format(cid=cid, col="owned_by_name"),
+                      json={"classification": "internal", "note": "Takma ad taşıyor artık"}).json()["change"]
+    assert sec.post(f"/api/class-changes/{change['id']}/decision", json={"verdict": "approve"}).json()["status"] == "applied"
+    assert _override(env) == {"classification": "internal", "basis": "personal", "set_by": "demo.onayci"}
+    col, _ = _column(demo, cid)
+    assert (col["classification"], col["class_source"], col["source_class"]) == ("internal", "owner", "personal")
+    _ingest(env, snapshot())
+    assert _column(demo, cid)[0]["classification"] == "internal"
+    _ingest(env, _declare(snapshot(), owned_by_name="public"))         # kaynak düştü: sahip kararı yine geçerli
+    assert _column(demo, cid)[0]["classification"] == "internal"
+
+    # Kaynak tabandan farklı ve sahip kararından sıkı bir sınıf bildirir: sıkılaştırma hemen, karar kalkar.
+    summary = _ingest(env, _declare(snapshot(), owned_by_name="restricted"))
+    col, _ = _column(demo, cid)
+    assert (col["classification"], col["class_source"]) == ("restricted", "producer")
+    assert "sahip kararı (İç) kalktı" in col["class_reason"] and summary["held"] == 0
+    assert _override(env) is None
+    with _db(env) as conn:
+        ev = conn.execute("SELECT actor, summary, detail FROM orc.audit_event WHERE "
+                          "action = 'classification_override_superseded'").fetchone()
+    assert ev["actor"] == "ajan" and ev["detail"]["basis"] == "personal" and ev["detail"]["source_class"] == "restricted"
+
+    # Kaynak geri düşerse kişisel/kısıtlıdan düşüş yine mandala takılır (ADR-0022).
+    assert _ingest(env, snapshot())["held"] == 1
+    assert _column(demo, cid)[0]["classification"] == "restricted"
+
+
+def test_choosing_source_class_removes_owner_decision(env):
+    _security_approver(env)
+    cid = _contract_id(env)
+    demo, sec = client(env), client(env)
+    login(demo, "demo.onayci", DEMO_PW)
+    login(sec, "guvenlik", SEC_PW)
+
+    # İç → genel hemen; kaynak (tahmin: iç) taban. Sonra kaynak kişisel bildirir: karar kalkar.
+    assert demo.put(URL.format(cid=cid, col="name"), json={"classification": "public"}).json()["status"] == "applied"
+    assert _override(env, "name") == {"classification": "public", "basis": "internal", "set_by": "demo.onayci"}
+    demo.put(URL.format(cid=cid, col="name"), json={"classification": "internal"})          # kaynağa dönüş
+    assert _override(env, "name") is None
+    col, _ = _column(demo, cid, "name")
+    assert (col["classification"], col["class_source"]) == ("internal", "guess") and "kaynağa dönüldü" in col["class_reason"]
+
+    # Sıkılaştırılmış karardan kaynağa dönüş düşürmedir: onay ister, onaylanınca karar silinir.
+    url = URL.format(cid=cid, col="owned_by_name")
+    assert demo.put(url, json={"classification": "restricted", "note": "Hukuk görüşü"}).json()["status"] == "applied"
+    assert _override(env)["basis"] == "personal"
+    change = demo.put(url, json={"classification": "personal", "note": "Hukuk görüşü geri alındı"}).json()["change"]
+    assert _override(env)["classification"] == "restricted"
+    assert sec.post(f"/api/class-changes/{change['id']}/decision", json={"verdict": "approve"}).json()["status"] == "applied"
+    assert _override(env) is None
+    col, _ = _column(demo, cid)
+    assert (col["classification"], col["class_source"]) == ("personal", "guess")
+
+
+def test_legacy_owner_decision_gets_basis_and_invalid_declaration_is_rejected(env):
+    cid = _contract_id(env)
+    with _db(env) as conn:                                     # Adım 17'den önceki karar: tabanı yok
+        inst = catalog.find_instance(conn, "evren", "uretim")
+        conn.execute("INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, "
+                     "set_by) VALUES (%s, 'share_v1', 'ci', 'owned_by_name', 'internal', 'eski')", (inst["id"],))
+        content = conn.execute("SELECT content FROM orc.contract WHERE id = %s", (cid,)).fetchone()["content"]
+        classes._target(content, "ci", "owned_by_name").update(classification="internal", class_source="owner")
+        conn.execute("UPDATE orc.contract SET content = %s WHERE id = %s", (json.dumps(content), cid))
+    _ingest(env, snapshot())
+    assert _override(env) == {"classification": "internal", "basis": "personal", "set_by": "eski"}
+    demo = client(env)
+    login(demo, "demo.onayci", DEMO_PW)
+    assert _column(demo, cid)[0]["classification"] == "internal"          # yükseltme anında davranış değişmez
+    _ingest(env, _declare(snapshot(), owned_by_name="restricted"))
+    assert _column(demo, cid)[0]["classification"] == "restricted" and _override(env) is None
+
+    with pytest.raises(ServiceError, match="Geçersiz veri sınıfı"):
+        _ingest(env, _declare(snapshot(), owned_by_name="gizli"))

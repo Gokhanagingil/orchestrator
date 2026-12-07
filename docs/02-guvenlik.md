@@ -193,3 +193,12 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Reddedilen düşüşü katalogla tekrar tekrar önermek (onaylayıcıyı yorma) | Aynı (eski, yeni, kaynak) reddedildiyse yeniden açılmaz | `test_producer_declaration_downgrade_is_held` |
 | Eski bir öneriyi sınıf değiştikten sonra onaylatıp sıkılaştırmayı geri almak | Onayda sınıf öneridekiyle aynı değilse "eskidi"; doğrudan sıkılaştırma bekleyeni hemen eskitir | `test_withdraw_and_stale_on_decision`, `test_tightening_is_immediate_and_supersedes_pending` |
 | Bildirimden kişisel veri sütun adının sızması | Bildirim başlığı yalnız uygulama ve ortam taşır | `test_owner_downgrade_waits_for_security_approval` |
+
+## Tehditler ve önlemler (sahip kararının tabanı, ADR-0023)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Eski bir sahip kararı ("iç") üreticinin sonraki "kişisel" beyanını gölgeler; kişisel veri onaysız paylaşılır | Karar verildiği andaki kaynak sınıfı taban; kaynak tabandan farklı ve karardan sıkıysa sıkılaştırma hemen, karar silinir, denetim izine yazılır | `test_owner_decision_keeps_basis_and_yields_to_stricter_source` |
+| Kararın kalkmasından sonra kaynağı geri düşürerek sınıfı indirmek | Kişisel/kısıtlıdan düşüş ADR-0022 mandalına takılır | aynı test |
+| Bilinmeyen sınıf değeri ("gizli") beyan ederek kuralları şaşırtmak | Katalog alımında yalnız dört sınıf kabul edilir; başka değer katalogu reddeder | `test_legacy_owner_decision_gets_basis_and_invalid_declaration_is_rejected` |
+| "Kaynağa dön" ile kısıtlıdan kişisele onaysız inmek | Kaynağa dönüş de bir sınıf değişikliğidir; düşüşse güvenlik onayı ister | `test_choosing_source_class_removes_owner_decision` |

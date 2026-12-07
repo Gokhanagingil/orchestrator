@@ -90,6 +90,29 @@ def test_hold_downgrades_keeps_previous_class():
     assert held == [("ci", "a", "personal", "internal")]
 
 
+def test_owner_decision_yields_only_to_a_new_stricter_source():
+    """ADR-0023: sahip kararı, verildiği andaki kaynak (taban) değişip daha sıkı bir sınıf bildirince kalkar."""
+    from esm_orchestrator.core import catalog as core_catalog
+    k = ("s", "o", "c")
+    rows = {k: ("internal", "personal")}                       # onaylı düşürme: tahmin kişisel, sahip iç
+    assert core_catalog.resolve_overrides(rows, {k: "personal"}) == ({k: "internal"}, [], {})
+    assert core_catalog.resolve_overrides(rows, {k: "public"}) == ({k: "internal"}, [], {})
+    assert core_catalog.resolve_overrides(rows, {k: "restricted"}) == ({}, [(k, "internal", "restricted")], {})
+    tightened = {k: ("restricted", "personal")}                # sahip sıkılaştırdı: kaynak kısıtlı derse de geçerli
+    assert core_catalog.resolve_overrides(tightened, {k: "restricted"}) == ({k: "restricted"}, [], {})
+    assert core_catalog.resolve_overrides({k: ("public", None)}, {k: "personal"}) == ({k: "public"}, [], {k: "personal"})
+    assert core_catalog.resolve_overrides(rows, {}) == ({k: "internal"}, [], {})      # sütun bu katalogda yok
+
+
+def test_source_classes_prefers_declaration():
+    from esm_orchestrator.core import catalog as core_catalog
+    snap = {"shares": [{"schema": "share_v1", "objects": [{"name": "ci", "columns": [
+        {"name": "owned_by_name", "type": "text"},
+        {"name": "name", "type": "text", "classification": "personal"}]}]}]}
+    assert core_catalog.source_classes(snap) == {("share_v1", "ci", "owned_by_name"): ("personal", "guess"),
+                                                ("share_v1", "ci", "name"): ("personal", "producer")}
+
+
 # --- işlem sözlüğü ---------------------------------------------------------------------------------------------------
 
 def _server_op(**kw):

@@ -158,24 +158,34 @@ def list_contracts(conn: Any, app: str | None = None, env: str | None = None) ->
     return conn.execute(sql_, params).fetchall()
 
 
-def _content(contract: Contract, snap_share: dict[str, Any], overrides: dict[tuple[str, str, str], str]) -> dict[str, Any]:
-    """Sözleşme içeriği (JSON): sütun başına sınıf ve sınıfın kaynağı (sahip kararı, üretici beyanı, tahmin)."""
+def _content(contract: Contract, snap_share: dict[str, Any], overrides: dict[tuple[str, str, str], str],
+             superseded: dict[tuple[str, str, str], str] | None = None) -> dict[str, Any]:
+    """Sözleşme içeriği (JSON): sütun başına sınıf ve sınıfın kaynağı (sahip kararı, üretici beyanı, tahmin). Ayrıca
+    kaynağın sahip kararından bağımsız bildirdiği sınıf (``source_class``, ``source_from``; ADR-0023)."""
     declared = {(o["name"], c["name"]): c.get("classification") for o in snap_share.get("objects") or []
                 for c in o.get("columns") or []}
+    superseded = superseded or {}
     objects = []
     for obj in contract.objects:
         cols = []
         for col in obj.columns:
             key = (contract.schema, obj.name, col.name)
+            stated = declared.get((obj.name, col.name))
+            if stated:
+                source_class, source_from, natural = stated, "producer", "üretici uygulamanın beyanı"
+            else:
+                g = classify.guess(col.name, col.description)
+                source_class, source_from, natural = g.classification, "guess", g.reason
             if key in overrides:
                 source, reason = "owner", "üretici sahibinin kararı"
-            elif declared.get((obj.name, col.name)):
-                source, reason = "producer", "üretici uygulamanın beyanı"
             else:
-                source, reason = "guess", classify.guess(col.name, col.description).reason
+                source, reason = source_from, natural
+            if key in superseded:
+                reason += (f"; sahip kararı ({classify.LABELS[superseded[key]]}) kalktı: kaynak daha sıkı sınıf "
+                           "bildirdi (ADR-0023)")
             cols.append({"name": col.name, "type": col.data_type, "description": col.description,
                          "position": col.position, "classification": col.classification, "class_source": source,
-                         "class_reason": reason})
+                         "class_reason": reason, "source_class": source_class, "source_from": source_from})
         objects.append({"name": obj.name, "kind": obj.kind, "description": obj.description, "columns": cols})
     return {"objects": objects}
 
@@ -214,9 +224,28 @@ def _hold(conn: Any, contract_id: int, inst: dict[str, Any], content: dict[str, 
     return len(held)
 
 
-def _overrides(conn: Any, instance_id: int) -> dict[tuple[str, str, str], str]:
-    return {(r["schema_name"], r["object_name"], r["column_name"]): r["classification"]
-            for r in conn.execute("SELECT * FROM orc.column_class WHERE instance_id = %s", (instance_id,))}
+def _overrides(conn: Any, by: str, inst: dict[str, Any], snap: dict[str, Any]
+               ) -> tuple[dict[tuple[str, str, str], str], dict[tuple[str, str, str], str]]:
+    """Geçerli sahip kararları ve kalkanlar (ADR-0023). Kaynak, kararın tabanından farklı ve daha sıkı bir sınıf
+    bildirirse karar silinir ve denetim izine yazılır; tabanı olmayan eski kararın tabanı bugünkü kaynakla dolar."""
+    rows = {(r["schema_name"], r["object_name"], r["column_name"]): (r["classification"], r["basis"])
+            for r in conn.execute("SELECT * FROM orc.column_class WHERE instance_id = %s FOR UPDATE", (inst["id"],))}
+    sources = {k: v[0] for k, v in core_catalog.source_classes(snap).items()}
+    keep, superseded, backfill = core_catalog.resolve_overrides(rows, sources)
+    for (schema, obj, col), basis in backfill.items():
+        conn.execute("UPDATE orc.column_class SET basis = %s WHERE instance_id = %s AND schema_name = %s AND "
+                     "object_name = %s AND column_name = %s", (basis, inst["id"], schema, obj, col))
+    gone: dict[tuple[str, str, str], str] = {}
+    for (schema, obj, col), decided, source in superseded:
+        conn.execute("DELETE FROM orc.column_class WHERE instance_id = %s AND schema_name = %s AND object_name = %s AND "
+                     "column_name = %s", (inst["id"], schema, obj, col))
+        gone[(schema, obj, col)] = decided
+        audit.record(conn, by, "classification_override_superseded", "instance", inst["id"],
+                     f"{schema}.{obj}.{col}: kaynak {classify.LABELS[source]} bildirdi; sahip kararı "
+                     f"({classify.LABELS[decided]}) kalktı (sıkılaştırma)",
+                     {"schema": schema, "object": obj, "column": col, "owner_class": decided, "source_class": source,
+                      "basis": rows[(schema, obj, col)][1]})
+    return keep, gone
 
 
 def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) -> dict[str, Any]:
@@ -239,11 +268,14 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
             for col in obj.get("columns") or []:
                 if not names.is_ident(col.get("name")) or not isinstance(col.get("type"), str):
                     raise invalid(f"Geçersiz sütun: {obj.get('name')}.{col.get('name')!r}")
+                if col.get("classification") not in (None, *classify.ORDER):
+                    raise invalid(f"Geçersiz veri sınıfı: {obj.get('name')}.{col.get('name')} "
+                                  "(public, internal, personal ya da restricted olmalı)")
     raw = json.dumps(snap, sort_keys=True, ensure_ascii=False)
     taken_at = snap.get("taken_at") or datetime.now(UTC).isoformat()
     conn.execute("INSERT INTO orc.catalog_snapshot (instance_id, taken_at, digest, content) VALUES (%s, %s, %s, %s::jsonb)",
                  (instance_id, taken_at, hashlib.sha256(raw.encode()).hexdigest(), raw))
-    overrides = _overrides(conn, instance_id)
+    overrides, superseded = _overrides(conn, by, inst, snap)
     contracts = core_catalog.contracts_from_snapshot(inst["app"], inst["env"], snap, overrides)
     by_schema = {s["schema"]: s for s in shares}
     summary: dict[str, Any] = {"new": [], "changed": {}, "retired": [], "held": 0}
@@ -255,7 +287,7 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
         # Sınıf mandalı (ADR-0022): kişisel/kısıtlı sınıftan düşüş bekler; yeni sürümde önceki sürümün sınıfı tabandır.
         floor = _classes(existing["content"]) if existing else _predecessor_classes(conn, instance_id, contract)
         contract, held = core_catalog.hold_downgrades(contract, floor)
-        content = _content(contract, by_schema[contract.schema], overrides)
+        content = _content(contract, by_schema[contract.schema], overrides, superseded)
         if existing is None:
             new_id = conn.execute("INSERT INTO orc.contract (instance_id, schema_name, version, content) VALUES "
                                   "(%s, %s, %s, %s) RETURNING id", (instance_id, contract.schema, contract.version,
@@ -330,6 +362,25 @@ def _ingest_health(conn: Any, by: str, inst: dict[str, Any], items: Any) -> int:
     return count
 
 
+def record_owner_class(conn: Any, instance_id: int, schema: str, obj: str, target: dict[str, Any], classification: str,
+                       note: str, by: str, reason: str = "üretici sahibinin kararı") -> None:
+    """Sahip kararını yazar ve içerikteki sütunu günceller (``target`` yerinde değişir). Karar, kaynağın bildirdiği
+    sınıfı taban olarak saklar (ADR-0023). Sahip kaynağın sınıfını seçerse karar silinir: sütun kaynağa döner."""
+    source_class, source_from = target.get("source_class"), target.get("source_from")
+    if source_class == classification and source_from in ("producer", "guess"):
+        conn.execute("DELETE FROM orc.column_class WHERE instance_id = %s AND schema_name = %s AND object_name = %s AND "
+                     "column_name = %s", (instance_id, schema, obj, target["name"]))
+        target.update(classification=classification, class_source=source_from,
+                      class_reason=f"sahip kararı kaldırıldı, kaynağa dönüldü ({by})")
+        return
+    conn.execute("INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, note, "
+                 "set_by, basis) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (instance_id, schema_name, "
+                 "object_name, column_name) DO UPDATE SET classification = EXCLUDED.classification, note = EXCLUDED.note, "
+                 "set_by = EXCLUDED.set_by, set_at = now(), basis = EXCLUDED.basis",
+                 (instance_id, schema, obj, target["name"], classification, (note or "")[:500], by, source_class))
+    target.update(classification=classification, class_source="owner", class_reason=reason)
+
+
 def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column: str, classification: str,
                        note: str = "") -> dict[str, Any]:
     """Üretici sahibi (ya da güvenlik onaylayıcısı) sütun sınıfını belirler. Sıkılaştırma hemen uygulanır; kişisel ya da
@@ -356,12 +407,7 @@ def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column
         change = classes.propose(conn, contract_id=contract_id, obj=obj, column=column, old=old, new=classification,
                                  source="owner", by=who.username, note=note)
         return {"status": "pending", "change": classes.view(change, who) if change else None}
-    conn.execute("INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, note, "
-                 "set_by) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (instance_id, schema_name, object_name, "
-                 "column_name) DO UPDATE SET classification = EXCLUDED.classification, note = EXCLUDED.note, "
-                 "set_by = EXCLUDED.set_by, set_at = now()",
-                 (row["instance_id"], row["schema_name"], obj, column, classification, note[:500], who.username))
-    target.update(classification=classification, class_source="owner", class_reason="üretici sahibinin kararı")
+    record_owner_class(conn, row["instance_id"], row["schema_name"], obj, target, classification, note, who.username)
     conn.execute("UPDATE orc.contract SET content = %s WHERE id = %s", (json.dumps(content, ensure_ascii=False), contract_id))
     lowered = classify.ORDER.index(classification) < classify.ORDER.index(old)
     audit.record(conn, who.username, "classification_set", "contract", contract_id,

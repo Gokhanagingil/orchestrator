@@ -61,7 +61,7 @@ export async function contractDetail(main, route) {
   const pendingClass = Object.fromEntries((c.class_changes || []).map((ch) => [`${ch.object}.${ch.column}`, ch]));
   const classCell = (o, col) => {
     const info = h('div', {}, pendingClass[`${o.name}.${col.name}`] ? classChangeLine(pendingClass[`${o.name}.${col.name}`], reload) : null);
-    return h('div', {}, canClassify ? classSelect(id, o.name, col, info, reload) : badge(col.classification), h('div', { class: 'small muted' }, SOURCE[col.class_source] || ''), info);
+    return h('div', {}, canClassify ? classSelect(id, o.name, col, info, reload) : badge(col.classification), h('div', { class: 'small muted' }, sourceText(col)), info);
   };
   mount(main, h('p', { class: 'small' }, link('#/katalog', '← Katalog')),
     h('h1', {}, `${c.app} · ${c.schema}`), h('p', { class: 'lead' }, `${c.env} ortamı · sürüm ${c.version} · ${c.objects} görünüm, ${c.columns} sütun · son görülme ${ago(c.last_seen_at)}`),
@@ -137,11 +137,19 @@ function migrationSection(m, isOwner, reload) {
     form);
 }
 
+// Sahip kararının tabanı (ADR-0023): kaynak (beyan ya da tahmin) başka bir sınıf bildiriyorsa sahip kararının altında
+// görünür; listede kaynağın sınıfı "(kaynak)" diye işaretlidir, onu seçmek sahip kararını kaldırır.
+function sourceText(col) {
+  const own = col.class_source === 'owner' && col.source_class && col.source_class !== col.classification;
+  return `${SOURCE[col.class_source] || ''}${own ? ` · kaynak ${badge(col.source_class).textContent} bildiriyor` : ''}`;
+}
+
 // Sınıf düşürmenin dört gözü (ADR-0022): kişisel/kısıtlı sınıftan aşağı her değişiklik güvenlik onayına gider; karar
 // verilene kadar eski (sıkı) sınıf geçerlidir. Sıkılaştırma ve iç → genel hemen uygulanır.
 function classSelect(id, obj, col, info, reload) {
   const label = (k) => badge(k).textContent;
-  const sel = h('select', { 'aria-label': `${obj}.${col.name} veri sınıfı` }, Object.entries(CLASS_HELP).map(([k, l]) => h('option', { value: k, selected: col.classification === k, title: l }, label(k))));
+  const mark = (k) => (col.class_source === 'owner' && k === col.source_class ? ' (kaynak)' : '');
+  const sel = h('select', { 'aria-label': `${obj}.${col.name} veri sınıfı` }, Object.entries(CLASS_HELP).map(([k, l]) => h('option', { value: k, selected: col.classification === k, title: l }, `${label(k)}${mark(k)}`)));
   sel.addEventListener('change', async () => {
     const lowering = SENSITIVE.includes(col.classification) && ORDER.indexOf(sel.value) < ORDER.indexOf(col.classification);
     let note = '';
@@ -158,7 +166,7 @@ function classSelect(id, obj, col, info, reload) {
         sel.value = col.classification;
         toast('Düşürme güvenlik onayına gönderildi; onaylanana kadar eski sınıf geçerli.');
         if (r.change) mount(info, classChangeLine(r.change, reload)); else reload();
-      } else { col.classification = sel.value; toast('Veri sınıfı kaydedildi.'); mount(info); }
+      } else { toast(mark(sel.value) ? 'Sahip kararı kaldırıldı; sütun kaynağın sınıfında.' : 'Veri sınıfı kaydedildi.'); reload(); }
     } catch (err) { sel.value = col.classification; toast(err.message, true); }
   });
   return sel;

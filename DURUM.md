@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -354,6 +354,38 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     - KVKK envanterinde bekleyen düşürme.
     - Tarayıcı: sahip düşürür (kısa gerekçe reddedilir, eski sınıf kalır, öneren karar bağlantısı görmez); demo onaycı
       onay kutusundan onaylar, sütun İç olur.
+- **Adım 17 (07.12.2026): sahip kararının tabanı (ADR-0023) ve gezilebilir tanıtım sürümü.**
+  - **Açık:** ADR-0022'nin yazdığı sınırdı. Sahip bir sütunu "iç" yaptıktan sonra üretici aynı sütunu "kişisel" beyan
+    ederse sahip kararı kazanıyordu. Kişisel veri güvenlik onayı ve amaç olmadan paylaşılır, KVKK envanterine girmezdi.
+  - **İtiraz:** iki kolay çözüm de yanlıştı.
+    - "Sahip kararı ile kaynaktan sıkı olanı geçerli" onaylı düşürmeleri boşa çıkarırdı: tutucu tahmin (ör.
+      `phone_model` kişisel) her katalogda sütunu yeniden sıkılaştırırdı.
+    - Ayrı bir "kaynağa dön" düğmesi ekranı zorlaştırırdı ve sahip basmazsa açık kalırdı.
+  - **Karar: taban.**
+    - Sahip kararı, verildiği andaki kaynak sınıfını saklar (`column_class.basis`, `0011` göçü).
+    - Kaynak tabandan farklı ve karardan sıkı bir sınıf bildirirse sıkılaştırma hemen uygulanır ve karar silinir.
+      Denetim izine `classification_override_superseded` düşer; sütunun açıklamasında yazar.
+    - Kaynak aynı kaldıkça ya da düştükçe sahip kararı geçerlidir. Taban yoksa (eski karar) bugünkü kaynak taban olur.
+  - **Kaynağa dönüş ayrı düğme değil:** sözleşme listesinde kaynağın sınıfı "(kaynak)" diye işaretli, altında
+    "kaynak … bildiriyor" yazar. Sahip kaynağın sınıfını seçerse karar silinir. Bu bir düşüşse önce güvenlik onayı
+    gerekir (ADR-0022).
+  - **Bulgu:** katalogdaki sınıf beyanı doğrulanmıyordu; bilinmeyen değer sözleşmeye olduğu gibi giriyordu. Artık
+    katalog reddedilir.
+  - **Bu hangi uygulamanın işi?** Sınıfın kaynağı üretici uygulamadır (E-F6, G-F9). Hangi kararın geçerli olduğu
+    orkestratörün işidir; Evren ve GRC'de ek iş gerekmez.
+  - **Tanıtım sürümü (proje sahibinin isteği):**
+    - Uygulamanın gezilebilir sürümü claude.ai'de artifact olarak yayımlandı; yalnız proje sahibine açık.
+    - Arayüz gerçek arayüzdür. Yanıtlar, sentetik tohumla çalışan gerçek sunucudan iki kullanıcıyla (yonetici,
+      demo.onayci) kaydedildi. Yazmalar kaydedilmez.
+    - Üretim aracı `tools/demo/build.py`; ürün imajına girmez. Kayıtta sır aranır, CSRF belirteci boşaltılır.
+    - Arayüz değişince araç yeniden çalıştırılmalı; tanıtım kendiliğinden güncellenmez.
+  - **Testler:** 336, atlanan yok.
+    - Birim: çözüm tablosunun her satırı ve `source_classes`.
+    - PostgreSQL 3:
+      - kaynak aynı ya da düşükken kararın kalması, kaynak sıkılaşınca kalkması, denetim izi ve mandal;
+      - kaynağa dönüş (hemen ve onaylı);
+      - tabansız eski kararın doldurulması ve geçersiz beyanın reddi.
+    - Tarayıcı: sahip kararı olan sütunda "kaynak … bildiriyor" ve "(kaynak)" seçeneği.
 
 ## Bilinen eksikler
 
@@ -369,7 +401,7 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
   Kişisel/kısıtlı sınıftan düşürme güvenlik onayı bekler (ADR-0022). Sütun kaldırılıp yeniden eklenirse yeni sütun
-  sayılır (tabanı yok); sahip kararı üreticinin sonraki daha sıkı beyanını gölgeler.
+  sayılır (tabanı yok). Sahip kararı kaynak sıkılaşınca kalkar (ADR-0023); sahibe ayrı bildirim gitmez.
 - İmaj imzası ve kayıt defteri yok (proje sahibinin kararı, ADR-0019); SBOM taban imajın işletim sistemi paketlerini
   kapsamaz.
 - Sürüm geçişinde yeniden adlandırılan sütunu kişi eşler; sertifikalı bağlantıda yeni sürüm rolü yeni sertifika ister.
