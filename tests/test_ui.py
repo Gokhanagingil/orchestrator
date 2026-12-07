@@ -120,6 +120,16 @@ def _seed_version_migration(conn) -> None:
     # Kullanım ölçümü (ADR-0020): üretici ajanı 3 gün önce okuma görmüş.
     conn.execute("INSERT INTO orc.subscription_usage (subscription_id, visible, sessions, last_read_at, observed_since) "
                  "VALUES (%s, true, 1, now() - interval '3 days', now() - interval '20 days')", (sid,))
+    # Ajan istemci sertifikası (ADR-0021): ITSM test ajanı vekilin doğruladığı, adı eşleşen sertifikayla bağlanıyor.
+    import secrets
+    import uuid
+    conn.execute("INSERT INTO orc.agent (id, instance_id, name, token_hash, token_hint, status, capabilities, created_by, "
+                 "last_seen_at, token_issued_at, token_expires_at, client_cert_status, client_cert_cn, client_cert_seen_at) "
+                 "VALUES (%s, %s, 'itsm-test', %s, 'abcd', 'active', %s, 'kurulum', now(), now(), now() + interval '90 days', "
+                 "'bound', 'esm-agent.itsm.test', now())",
+                 (uuid.uuid4(), itsm_test["id"], secrets.token_hex(32),
+                  json.dumps({"consumer": True, "client_cert": {"cn": "esm-agent.itsm.test",
+                                                                "not_after": "2099-01-01T00:00:00+00:00"}})))
 
 
 @requires_pg

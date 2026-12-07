@@ -173,22 +173,45 @@ function tokenCell(a) {
     `…${a.token_hint} `, state ? badge(state[0], state[1]) : h('span', { class: 'small muted' }, `${left} gün`));
 }
 
+// İstemci sertifikası (ADR-0021): ters vekilin doğruladığı sertifika ajana bağlı mı. Bitiş ajanın bildirimidir.
+const CERT_STATES = { bound: ['active', 'Eşleşiyor'], mismatch: ['failed', 'Başka ad'], invalid: ['failed', 'Geçersiz'] };
+function certCell(a) {
+  const state = CERT_STATES[a.client_cert_status];
+  if (!state) return h('span', { class: 'small muted' }, 'yok');
+  const ends = a.capabilities?.client_cert?.not_after;
+  const tip = [a.client_cert_cn ? `Ad: ${a.client_cert_cn}` : null, ends ? `Bitiş: ${fmtDate(ends)}` : null,
+    a.client_cert_seen_at ? `Son görülme: ${fmtDate(a.client_cert_seen_at)}` : null].filter(Boolean).join(' · ');
+  return h('span', { title: tip }, badge(state[0], state[1]));
+}
+
+function mtlsLine(mtls, items) {
+  const mode = mtls?.required ? 'zorunlu' : mtls?.bind ? 'sunulan sertifika ajanla eşleşmeli' : 'kapalı';
+  const live = items.filter((a) => a.status === 'active');
+  const bound = live.filter((a) => a.client_cert_status === 'bound').length;
+  return h('p', { class: 'small' }, `Ajan sertifikası (mTLS): ${mode}. ${bound} / ${live.length} ajan sertifikayla bağlanıyor. `,
+    link('#/yonetim', 'Ayar: Yönetim'));
+}
+
 export async function agentsView(main) {
   const load = async () => {
     const data = await api('GET', '/api/agents');
+    // mTLS kullanılmıyorsa ekran sade kalır: sütun ve satır yalnız ayar açıkken ya da bir ajan sertifika sunduğunda görünür.
+    const mtlsUsed = data.mtls?.bind || data.mtls?.required || data.items.some((a) => a.client_cert_status && a.client_cert_status !== 'none');
     mount(main, h('h1', {}, 'Ajanlar'),
       h('p', { class: 'lead' }, 'Her uygulama veritabanının yanında bir ajan çalışır; orkestratöre yalnız dışarı doğru bağlanır, imzalı işi kendi kurallarıyla denetleyip uygular. Kayıt uygulama sayfasından yapılır.'),
+      mtlsUsed ? mtlsLine(data.mtls, data.items) : null,
       table([
         { label: 'Uygulama', render: (a) => link(`#/uygulama/${a.app}`, a.app) }, { label: 'Ortam', key: 'env' },
         { label: 'Durum', render: (a) => badge(a.status === 'active' ? 'active' : 'pending', a.status === 'active' ? 'Bağlı' : 'Hiç bağlanmadı') },
         { label: 'Son görülme', render: (a) => ago(a.last_seen_at) }, { label: 'Sürüm', render: (a) => a.version || '—' },
         { label: 'Görevler', render: (a) => [a.capabilities?.consumer ? 'tüketici' : null, a.capabilities?.producer ? `üretici (${a.capabilities.adapter})` : null].filter(Boolean).join(', ') || '—' },
         { label: 'Belirteç', render: (a) => tokenCell(a) },
+        mtlsUsed ? { label: 'Sertifika', render: (a) => certCell(a) } : null,
         { label: '', render: (a) => (owns(a.app) ? h('button', { type: 'button', class: 'danger', onclick: async () => {
           if (!(await confirmDialog({ title: 'Ajanı iptal et', body: `${a.app} · ${a.env} ajanı orkestratöre bağlanamaz; bağlantılar çalışmaya devam eder ama yeni talepler uygulanmaz.`, confirm: 'İptal et', danger: true }))) return;
           try { await api('DELETE', `/api/agents/${a.id}`); toast('Ajan iptal edildi.'); load(); } catch (err) { toast(err.message, true); }
         } }, 'İptal et') : null) },
-      ], data.items));
+      ].filter(Boolean), data.items));
   };
   await load();
 }

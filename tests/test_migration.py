@@ -130,6 +130,19 @@ def test_stage_and_urgency():
     assert migration.urgency(d - timedelta(days=3), d) == ("critical", -3)
 
 
+def test_looks_moved_needs_new_reads_and_a_quiet_week_on_the_old():
+    seen = lambda days: {"state": "seen", "days": days}  # noqa: E731
+    quiet = lambda days: {"state": "not_seen", "observed_days": days}  # noqa: E731
+    assert migration.looks_moved(seen(9), seen(0)) is True
+    assert migration.looks_moved(quiet(8), seen(1)) is True
+    assert migration.looks_moved(seen(3), seen(0)) is False            # eskisi hâlâ yakın zamanda okunuyor
+    assert migration.looks_moved(quiet(2), seen(0)) is False           # gözlem çok kısa
+    assert migration.looks_moved(seen(9), seen(10)) is False           # yenisi eskisinden de eski
+    assert migration.looks_moved(seen(30), {"state": "not_seen", "observed_days": 30}) is False
+    assert migration.looks_moved({"state": "hidden"}, seen(0)) is False  # ölçülmeyen eski için bir şey denmez
+    assert migration.looks_moved(seen(30), None) is False
+
+
 # --- PostgreSQL ile: kapanış tarihi, görünümler, öneri, bildirim ---------------------------------------------------------
 
 @requires_pg
@@ -199,6 +212,9 @@ def test_deprecation_rules_views_suggestions_and_notifications(orc_db):
         ov = viewer.get(f"/api/contracts/{v1_id}/migration").json()                    # okuma herkese açık
         assert ov["successor"]["id"] == v2_id and ov["subscriptions"][0]["stage"] == "not_started"
         assert ov["can_set_deadline"] is False and ov["subscriptions"][0]["counts"]["missing"] == 1
+        # Son okuma (ADR-0020): ölçüm yokken "bilinmiyor"; yan yana aşama yokken yeni bağlantınınki istenmez.
+        assert ov["subscriptions"][0]["usage"] == {"state": "unknown"}
+        assert ov["subscriptions"][0]["successor_usage"] is None and ov["subscriptions"][0]["looks_moved"] is False
         assert any(ch["breaking"] and ch["column"] == "owned_by_name" for ch in ov["changes"])
         assert admin.get(f"/api/contracts/{v2_id}/migration").json()["predecessors"][0]["live"] == 1
 

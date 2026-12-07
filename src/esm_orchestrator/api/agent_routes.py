@@ -10,8 +10,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..core import signing
-from ..services import agents, catalog, dispatch
+from ..core import clientcert, signing
+from ..services import agents, catalog, dispatch, governance
 from ..services.errors import ServiceError
 from .deps import get_conn
 
@@ -19,8 +19,8 @@ router = APIRouter(prefix="/agent/v1")
 
 
 class AgentCtx:
-    def __init__(self, conn: Any, agent: dict[str, Any]) -> None:
-        self.conn, self.agent = conn, agent
+    def __init__(self, conn: Any, agent: dict[str, Any], cert: clientcert.Verdict | None = None) -> None:
+        self.conn, self.agent, self.cert = conn, agent, cert
 
     @property
     def actor(self) -> str:
@@ -36,7 +36,15 @@ def agent_auth(request: Request, conn: Any = Depends(get_conn)) -> AgentCtx:
     if agents.expired(agent):
         raise ServiceError(401, "agent_token_expired",
                            "Ajan belirtecinin süresi doldu (ajan zamanında yenileyemedi). Panelden ajanı yeniden kaydedin.")
-    return AgentCtx(conn, agent)
+    # İstemci sertifikası (ADR-0021): ters vekilin doğruladığı sertifikanın adı bu ajanınki mi.
+    verdict = clientcert.check(governance.current(conn, "agent_mtls"), request.headers.get(clientcert.VERIFY_HEADER),
+                               request.headers.get(clientcert.DN_HEADER), agent["app"], agent["env"])
+    if not verdict.ok:
+        with request.app.state.pool.connection() as own:     # istek geri alınır; ret kaydı ayrı işlemde kalır
+            agents.note_certificate(own, agent, verdict, rejected=True)
+        raise ServiceError(403, "agent_certificate", verdict.message)
+    agents.note_certificate(conn, agent, verdict)
+    return AgentCtx(conn, agent, verdict)
 
 
 def _key(request: Request) -> Any:
@@ -84,7 +92,11 @@ def hello(body: HelloIn, request: Request, ctx: AgentCtx = Depends(agent_auth)) 
     return {"agent_id": str(ctx.agent["id"]), "app": ctx.agent["app"], "env": ctx.agent["env"],
             "adapter": ctx.agent["adapter"], "started_requests": started,
             "key_fingerprint": signing.key_fingerprint(key) if key is not None else None,
-            "token": agents.token_status(ctx.agent), "trust": _trust(request, ctx)}
+            "token": agents.token_status(ctx.agent), "trust": _trust(request, ctx),
+            # Orkestratörün sertifikayı nasıl gördüğü (ADR-0021): `esm-agent check` vekil ayarını bununla tanılar.
+            "client_cert": {"status": ctx.cert.status, "label": clientcert.STATUS_LABELS[ctx.cert.status],
+                            "cn": ctx.cert.cn, "expected_cn": clientcert.expected_cn(ctx.agent["app"], ctx.agent["env"]),
+                            **governance.current(ctx.conn, "agent_mtls")} if ctx.cert else None}
 
 
 def _trust(request: Request, ctx: AgentCtx) -> dict[str, Any] | None:

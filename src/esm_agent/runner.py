@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from . import __version__, executor, keys, snapshot, usage
+from . import __version__, certinfo, executor, keys, snapshot, usage
 from .config import AgentConfig
 from .errors import AgentError, classify
 from .state import State
@@ -73,7 +73,15 @@ class Agent:
         return {"consumer": self.cfg.consumer_enabled, "producer": self.cfg.producer.enabled,
                 "adapter": self.cfg.producer.adapter if self.cfg.producer.enabled else None,
                 "reader_roles": list(self.cfg.reader_roles),
-                "trusted_keys": sorted(keys.trusted(self.cfg, self.state))}      # anahtar yenilemenin ilerleyişi
+                "trusted_keys": sorted(keys.trusted(self.cfg, self.state)),     # anahtar yenilemenin ilerleyişi
+                "client_cert": self._client_cert()}
+
+    def _client_cert(self) -> dict[str, Any] | None:
+        """Ajan sertifikasının adı ve bitişi (ADR-0021): panel bitişi yaklaşınca uyarır. Ajanın bildirimidir."""
+        info = certinfo.describe(self.cfg)
+        if info and info["days_left"] < certinfo.WARN_DAYS:
+            log.warning("istemci sertifikası %s gün sonra bitiyor; kurum PKI'sinden yenisini alın", info["days_left"])
+        return {"cn": info["cn"], "not_after": info["not_after"]} if info else None
 
     def hello(self) -> dict[str, Any]:
         out = self.transport.request("POST", "/agent/v1/hello", {"version": __version__,

@@ -89,8 +89,9 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
   Asıl çözüm OIDC ve çok etkenli doğrulama; kilidi kaynak başına yapmak gevşetme olur (ADR-0016).
 - Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
   Güvenlik onayına bağlanması önerilir.
-- Ajan kimliği taşıyıcı belirteçtir: süreli ve kendiliğinden yenilenir (ADR-0012); mTLS seçeneği yol haritasında.
-  Belirteci çalan saldırgan, ajan yenilemeden önce yenileme isterse gerçek ajanı dışarıda bırakabilir; bu durum 401,
+- Ajan kimliği taşıyıcı belirteçtir: süreli ve kendiliğinden yenilenir (ADR-0012). İstemci sertifikası (mTLS,
+  ADR-0021) isteğe bağlı ikinci etkendir; ajan sunucusu ele geçerse korumaz (anahtar aynı sunucuda). Belirteci çalan
+  saldırgan, ajan yenilemeden önce yenileme isterse gerçek ajanı dışarıda bırakabilir; bu durum 401,
   "ajan görünmüyor" önerisi ve denetim izindeki yenileme kayıtlarıyla görünür, yeniden kayıtla kapanır.
 - İmza anahtarı sızarsa güven bildirimi de imzalanabilir; acil yenileme (KURULUM.md §9) eski anahtarı hemen emekliye
   ayırır, sıradaki anahtarı almamış ajanlara açık anahtar elle dağıtılır (ADR-0013).
@@ -166,4 +167,17 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Yanlış "okunmuyor" önerisiyle kullanılan bağlantının kesilmesi | Öneri bilgi düzeyinde, kesintisiz gözlem ve güncel, görünür ölçüm ister; metin örneklemenin sınırını söyler; kesme yine dört gözlü talep; yoklama sayılmaz | `test_ingest_view_and_idle_suggestion`, `test_brief_states_and_idle_rule` |
 | Sahte ya da biçimsiz kullanım raporu (ele geçmiş ajan) | Yalnız kayıtlı ajanın katalogu; rol adı plandaki giriş rolüyle eşleşmeli; biçimsiz öğe ve gelecek zaman yok sayılır; son okuma yalnız ileri gider. Etkisi bir bilgi önerisiyle sınırlı | `test_report_validation_ignores_malformed_items` |
 | Tüketicinin okumalarını yoklama adıyla gizlemesi | Yalnız kendini "okunmuyor" gösterir; zararı kendisine (kesme önerisi), karar yine insanda | tasarım (ADR-0020) |
+
+## Tehditler ve önlemler (ajan istemci sertifikası, ADR-0021)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| İstemcinin "sertifikam doğrulandı" başlığını kendisinin göndermesi | Vekil iki başlığı her dinleyicide `proxy_set_header` ile ezer (panel dinleyicisinde `NONE`) | `test_spoofed_certificate_headers_are_overwritten` (gerçek nginx, iki dinleyici, büyük/küçük harf kopyası) |
+| Orkestratör portuna vekil dışından bağlanıp başlık göndermek | Başlıklar yalnız güvenilen vekil adresinden kabul edilir; öteki isteklerde en dıştaki süzgeç siler (`api/proxy.py`). Sınır `X-Forwarded-For` ile aynı | `test_guard_strips_certificate_headers_from_untrusted_peer`, `test_direct_connection_from_untrusted_address_cannot_claim_certificate` |
+| Kurumun başka bir sertifikasıyla ya da başka ajanın sertifikasıyla bağlanmak | Vekilde yalnız ajanlara ayrılmış CA; orkestratörde tek CN `esm-agent.<uygulama>.<ortam>` olmalı; iki CN ya da biçimsiz ad eşleşme sayılmaz | `test_cn_from_dn_*`, `test_check_matrix`, `test_modes_with_real_tls` (Evren belirteci + GRC sertifikası → 403) |
+| Sahte CA'dan aynı adla sertifika, iptal edilmiş sertifika | Vekil CA ve CRL ile doğrular, istek orkestratöre ulaşmaz (400) | `test_proxy_rejects_untrusted_or_revoked_certificate` |
+| Ajan anahtarının sızması | Dosya 0600 değilse ajan açılmaz; anahtar ayarda tutulmaz, günlüğe yazılmaz; iptal CRL ile | `test_config_client_certificate_paths_and_key_permissions` |
+| Zorunluluğun sessizce kapatılması | Ayar dört gözlü; kapatmak gevşetme, yalnız güvenlik onaylayıcısı; denetim izinde | `test_mtls_setting_is_four_eyed_and_turning_off_relaxes` |
+| Ret sırasında kaydın kaybolması (istek geri alınır) | Ret ayrı bağlantıyla yazılır ve `agent_certificate_rejected` denetim kaydı düşer; aynı durum her istekte yazılmaz | `test_agent_auth_binds_certificate_and_records_it` |
+| Sertifikanın fark edilmeden dolması | `agent_cert` önerisi (30 gün uyarı, 7 gün kritik), `esm-agent check` ve ajan günlüğünde uyarı | `test_certificate_expiry_suggestion`, `test_agent_reports_certificate_in_capabilities` |
 

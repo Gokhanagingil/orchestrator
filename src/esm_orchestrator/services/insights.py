@@ -30,7 +30,7 @@ KIND_LABELS = {
     "no_agent": "Ajan yok", "tls": "TLS", "failed_request": "Başarısız talep", "waiting_agent": "Ajan bekleniyor",
     "orphan": "Sahipsiz bağlantı", "classification_review": "Veri sınıfı", "demo_account": "Demo hesabı",
     "unused_contract": "Kullanılmayan sözleşme", "agent_token": "Ajan belirteci", "contract_migration": "Sürüm geçişi",
-    "idle_subscription": "Okunmayan bağlantı",
+    "idle_subscription": "Okunmayan bağlantı", "agent_cert": "Ajan sertifikası",
 }
 DEFAULTS = governance.SPECS["insights"].defaults        # eşikler panelden dört gözle değişir (ADR-0011)
 
@@ -290,6 +290,7 @@ def _rules_platform(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[str, A
                                "Ajan rolü gereğinden yetkili (ADR-0002). `esm-agent bootstrap-sql` çıktısındaki rolü "
                                "kullanın.", f"agentsuper:{inst['id']}", inst["app"]))
     out += _rules_agent_tokens(conn, nm, en, now)
+    out += _rules_agent_certs(conn, nm, en, now)
     for r in conn.execute("SELECT r.id, r.status, r.spec->>'consumer' AS consumer, r.error FROM orc.change_request r "
                           "WHERE r.status IN ('failed', 'approved') ORDER BY r.id").fetchall():
         if r["status"] == "failed":
@@ -349,6 +350,36 @@ def _rules_agent_tokens(conn: Any, nm: dict[str, str], en: dict[str, str], now: 
                                "Ajan belirtecini ömrünün son üçte birinde kendisi yeniler; bu ajan yenilemedi. Ajan "
                                "çalışmıyor, eski sürüm ya da durum dizinine yazamıyor olabilir: `esm-agent check` çıktısına "
                                "ve ajan günlüğüne bakın. Süre dolarsa yeniden kayıt gerekir.", f"tokenold:{key}", a["app"]))
+    return out
+
+
+CERT_WARN_DAYS, CERT_CRITICAL_DAYS = 30, 7
+
+
+def _rules_agent_certs(conn: Any, nm: dict[str, str], en: dict[str, str], now: datetime) -> list[Finding]:
+    """Ajanın kullandığı istemci sertifikasının bitişi (ADR-0021). Yalnız ters vekilin doğruladığı ve ajana bağlanan
+    sertifika için; bitiş tarihi ajanın bildirimidir. Süresi dolan sertifikayı vekil reddeder: ajan bağlanamaz."""
+    out: list[Finding] = []
+    for a in conn.execute("SELECT a.id, a.capabilities -> 'client_cert' ->> 'not_after' AS not_after, i.app, i.env "
+                          "FROM orc.agent a JOIN orc.app_instance i ON i.id = a.instance_id "
+                          "WHERE a.status <> 'revoked' AND a.client_cert_status = 'bound'").fetchall():
+        try:
+            ends = datetime.fromisoformat(a["not_after"]) if a["not_after"] else None
+        except ValueError:
+            ends = None
+        if ends is None or ends.tzinfo is None:
+            continue
+        days = (ends - now) // timedelta(days=1)
+        if days >= CERT_WARN_DAYS:
+            continue
+        label = f"{nm.get(a['app'], a['app'])} · {en.get(a['env'], a['env'])}"
+        title = (f"{label}: ajan sertifikasının süresi doldu" if ends <= now else
+                 f"{label}: ajan sertifikası {f'{days} gün' if days else 'bir günden az'} sonra bitiyor")
+        out.append(Finding("agent_cert", "critical" if days < CERT_CRITICAL_DAYS else "warning", title,
+                           "Süresi dolan sertifikayı ters vekil reddeder; ajan orkestratöre bağlanamaz, onaylanan talepler "
+                           "uygulanmaz. Bağlantılar çalışmaya devam eder. Kurum PKI'sinden aynı adla "
+                           f"(esm-agent.{a['app']}.{a['env']}) yeni sertifika alıp ajan sunucusunda aynı dosya yoluna "
+                           "yazın ve ajanı yeniden başlatın.", f"cert:{a['id']}:{ends.isoformat()}", a["app"]))
     return out
 
 

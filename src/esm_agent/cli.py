@@ -12,9 +12,14 @@ from . import __version__
 def _agent(path: str):  # noqa: ANN202
     from .config import load
     from .runner import Agent
-    from .transport import HttpTransport
     cfg = load(path)
-    return Agent(cfg, HttpTransport(cfg.orchestrator_url, cfg.token, cfg.ca_file))
+    return Agent(cfg, transport_for(cfg))
+
+
+def transport_for(cfg):  # noqa: ANN001, ANN201
+    from .transport import HttpTransport
+    pair = (cfg.client_cert_file, cfg.client_key_file) if cfg.client_cert_file else None
+    return HttpTransport(cfg.orchestrator_url, cfg.token, cfg.ca_file, client_cert=pair)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -57,6 +62,21 @@ def cmd_check(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"✗ {exc}")
         return 2
+    if cfg.client_cert_file:
+        from .certinfo import WARN_DAYS, describe
+        info = describe(cfg)
+        if info is None:
+            print("✗ İstemci sertifikası okunamadı (PEM bekleniyor)")
+            problems += 1
+        else:
+            print(f"✓ İstemci sertifikası: {info['cn'] or 'CN yok'}, {info['not_after'][:10]} tarihine kadar "
+                  f"({info['days_left']} gün)")
+            if info["cn"] != info["expected_cn"]:
+                print(f"✗ Sertifikanın adı {info['expected_cn']} olmalı; orkestratör bu sertifikayı bu ajana bağlamaz")
+                problems += 1
+            if info["days_left"] < WARN_DAYS:
+                print("! Sertifika yakında bitiyor: kurum PKI'sinden yenisini alıp aynı dosya yoluna yazın, ajanı "
+                      "yeniden başlatın.")
     try:
         with psycopg.connect(cfg.database_url, row_factory=dict_row, connect_timeout=10) as conn:
             me = conn.execute("SELECT rolsuper, rolcreaterole FROM pg_roles WHERE rolname = current_user").fetchone()
@@ -75,14 +95,34 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
         return 2
     try:
-        token = _agent(args.config).hello().get("token") or {}
+        out = _agent(args.config).hello()
+        token = out.get("token") or {}
         print("✓ Orkestratöre bağlanıldı ve kayıt doğrulandı")
         if token:
             print(f"  Belirteç {token.get('days_left')} gün daha geçerli; ajan çalışırken kendiliğinden yenilenir.")
+        problems += _report_certificate(cfg, out.get("client_cert"))
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Orkestratör: {exc}")
         problems += 1
     return 1 if problems else 0
+
+
+def _report_certificate(cfg, seen) -> int:  # noqa: ANN001
+    """Orkestratörün sertifikayı nasıl gördüğü (ADR-0021). Sunulduğu hâlde "yok" görünüyorsa ters vekil iletmiyor ya da
+    ajan, sertifika istemeyen dinleyiciye bağlanıyor."""
+    if not seen:
+        return 0
+    mode = "zorunlu" if seen.get("required") else "eşleşmeli" if seen.get("bind") else "kapalı"
+    print(f"  Orkestratörün gördüğü sertifika: {seen.get('label')}" + (f" ({seen['cn']})" if seen.get("cn") else "")
+          + f"; mTLS ayarı: {mode}")
+    if cfg.client_cert_file and seen.get("status") == "none":
+        print("! Sertifika sunuluyor ama orkestratöre ulaşmıyor: orchestrator.url ajan dinleyicisini (sertifika isteyen "
+              "nginx sunucusu) göstermeli; vekil X-ESM-Client-Verify ve X-ESM-Client-DN başlıklarını yazmalı (KURULUM §6).")
+        return 1
+    if seen.get("status") == "mismatch":
+        print(f"✗ Sertifikanın adı {seen.get('expected_cn')} olmalı")
+        return 1
+    return 0
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:

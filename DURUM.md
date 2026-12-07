@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -36,6 +36,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - SBOM: kilitli bağımlılıklardan CycloneDX 1.5, CI yapıtı; imaj imzası ve kayıt defteri proje sahibinin kararı (ADR-0019).
 - Kullanım ölçümü üreticide örneklemeyle: ajan giriş rolüne yalnız gözlemci üye olur, sorgu metni ve veri okunmaz;
   "okunmayan bağlantı" bilgi önerisi, karar tüketici sahibinde (ADR-0020).
+- Ajan istemci sertifikası (mTLS) isteğe bağlı, belirtecin yanında: doğrulama ters vekilde, adın ajanla eşleşmesi
+  orkestratörde; başlıklara yalnız güvenilen vekilden güvenilir; açmak/kapatmak dört gözlü (ADR-0021).
 
 ## Yapılanlar
 
@@ -284,10 +286,43 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   - Testler: 272, atlanan yok. Yeni testler: kullanım 7; gerçek `postgres_fdw` ile ölçüm (yoklama ayıklama, oturum
     kapanınca korunma, veri ve sorgu metni sızmaması, eski rolde yenilemeyle açılma, Evren'de E-F10 yokken
     "ölçülmüyor"); tarayıcıda son okuma.
+- **Adım 15 (07.12.2026): ajan mTLS seçeneği ve geçişte son okuma.**
+  - **İtiraz (ADR-0021):** mTLS, ajan sunucusu ele geçerse korumaz: anahtar belirteçle aynı sunucuda durur. Kazanç
+    şurada: belirtecin sunucu dışına sızmasına karşı ikinci etken, ajan uçlarının sertifikasız bağlantıya TLS'te
+    kapanması ve kurum politikası. Bu yüzden seçenek isteğe bağlı ve öntanımlı kapalı. Kurum PKI'si yoksa önerilmiyor.
+  - **Mimari doğrulandı:** TLS nginx'te sonlanıyor (KURULUM §2); orkestratör düz HTTP. Sertifikayı vekil doğrular (ajan
+    CA'sı, CRL) ve iki başlıkla iletir. Orkestratör tek CN'in `esm-agent.<uygulama>.<ortam>` olduğuna bakar.
+  - Parmak izi kaydı yok: ad yenilemede değişmez, iptal CRL ile.
+  - **Başlık sahteciliği:**
+    - Vekil başlıkları her dinleyicide ezer (panel dinleyicisinde `NONE`).
+    - Orkestratör, güvenilen vekil dışından gelen istekte başlıkları siler. Bunun için `serve` uygulamayı
+      `api/proxy.py` ile sarar; uvicorn'un vekil ara katmanı adresi değiştirmeden önce süzgeç çalışır.
+  - **Ayar `agent_mtls` (dört göz):** "eşleşmeli" (geçiş dönemi) ve "zorunlu". Ajan başına ayar reddedildi; hazırlık
+    Ajanlar ekranında "N / M ajan sertifikayla bağlanıyor" satırıyla görünür. Ret ayrı bağlantıyla kaydedilir, denetim
+    izine düşer.
+  - **Ajan tarafı:**
+    - `client_cert_file` ve `client_key_file` (anahtar 0600);
+    - `esm-agent check` sertifikanın adını, bitişini ve orkestratörün nasıl gördüğünü gösterir; "sunuluyor ama
+      ulaşmıyor" tanısı yapar;
+    - bitiş önerisi `agent_cert`.
+  - **Geçiş ekranı:** eski sürüm bağlantıları tablosunda "Son okuma". Yan yana aşamada eskisi ve yenisi birlikte
+    gösterilir. Yenisi okunuyor, eskisi en az bir haftadır okunmuyorsa "Taşınmış görünüyor" işareti çıkar (yalnız yol
+    gösterir).
+  - **Bu hangi uygulamanın işi?**
+    - Sertifika dağıtımı, yenileme ve CRL: kurum PKI'si.
+    - Doğrulama: ters vekil.
+    - Orkestratör: yalnız eşleşme ve kayıt.
+  - **Testler:** 319, atlanan yok.
+    - Yeni: sertifika birim ve PostgreSQL testleri 41.
+    - Gerçek TLS ile 5 test: yerel CA'lar, nginx ve uvicorn; üç kip, sahte CA, CRL, başlık sahteciliği, vekil dışından
+      gelen başlık.
+    - Geçişte son okuma; tarayıcıda Ajanlar ekranının sertifika sütunu.
+  - CI'a nginx eklendi (`ORC_REQUIRE_NGINX=1`). Yalnız test aracıdır, ürün imajına girmez.
 
 ## Bilinen eksikler
 
-- Ajan kimliği taşıyıcı belirteçtir (süreli, kendiliğinden yenilenir); mTLS yol haritasında.
+- Ajan kimliği taşıyıcı belirteçtir (süreli, kendiliğinden yenilenir); mTLS isteğe bağlı ikinci etken (ADR-0021),
+  kurum PKI'siyle denenmedi. Sertifika başlıklarına güven ağa dayanır (`X-Forwarded-For` ile aynı sınır).
 - Hesap kilidi kilitleme saldırısına açıktır (kullanıcı adını bilen biri hesabı tekrar tekrar 15 dk kilitleyebilir);
   OIDC ve çok etkenli doğrulamayla kapanır (ADR-0016).
 - Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk). Bildirimler en geç bir işçi turunda (30 sn) çıkar; e-posta ve
@@ -310,7 +345,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
 3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve kayıt defteri (karar
-   bekleniyor), ajan için mTLS seçeneği, `httpx2` (koşul gelince).
+   bekleniyor), ITSM değişiklik kaydı entegrasyonu (I-F2), `httpx2` (koşul gelince). mTLS kurum PKI'si hazır olunca
+   gerçek ortamda denenir.
 
 ## Proje sahibinden beklenenler
 

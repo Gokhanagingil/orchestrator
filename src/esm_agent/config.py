@@ -1,5 +1,6 @@
-"""Ajan ayarı (YAML). Sırlar (orkestratör belirteci, veritabanı adresi) ayrı dosyalardan okunur; dosya başkalarınca
-okunabiliyorsa ajan açılmaz. Orkestratörün açık anahtarı ayarda sabitlenir (ilk bağlantıda güvenme yok)."""
+"""Ajan ayarı (YAML). Sırlar (orkestratör belirteci, veritabanı adresi, istemci sertifikasının anahtarı) ayrı dosyalardan
+okunur; dosya başkalarınca okunabiliyorsa ajan açılmaz. Orkestratörün açık anahtarı ayarda sabitlenir (ilk bağlantıda
+güvenme yok)."""
 from __future__ import annotations
 
 import stat
@@ -38,6 +39,8 @@ class AgentConfig:
     database_url: str = field(repr=False)
     state_dir: str
     ca_file: str | None = None
+    client_cert_file: str | None = None              # kurum PKI'sinin verdiği ajan sertifikası (ADR-0021)
+    client_key_file: str | None = None               # anahtarı; yalnız dosya yolu tutulur, 0600 olmalı
     consumer_enabled: bool = True
     reader_roles: tuple[str, ...] = ()
     producer: ProducerConfig = ProducerConfig()
@@ -58,6 +61,34 @@ def _secret(path: str, label: str, strict: bool) -> str:
     if not value:
         raise ConfigError(f"{path} boş.")
     return value
+
+
+def _private_file(path: str, label: str, strict: bool) -> str:
+    """İçeriği ajanda kalan gizli dosya (istemci anahtarı): yalnız izin ve okunabilirlik denetlenir, yol döner."""
+    p = Path(path)
+    try:
+        mode = p.stat().st_mode
+        with p.open("rb"):
+            pass
+    except OSError as exc:
+        raise ConfigError(f"{label} dosyası okunamadı: {path}") from exc
+    if strict and mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise ConfigError(f"{path} başkalarınca okunabiliyor; chmod 600 yapın.")
+    return str(p)
+
+
+def _client_cert(orc: dict[str, Any], rel: Any, url: str, strict: bool) -> tuple[str | None, str | None]:
+    cert, key = orc.get("client_cert_file"), orc.get("client_key_file")
+    if not cert and not key:
+        return None, None
+    if not cert or not key:
+        raise ConfigError("orchestrator.client_cert_file ve orchestrator.client_key_file birlikte verilmeli.")
+    if not url.startswith("https://"):
+        raise ConfigError("İstemci sertifikası yalnız https:// adresle kullanılır.")
+    cert_path = rel(cert)
+    if not Path(cert_path).is_file():
+        raise ConfigError(f"İstemci sertifikası dosyası okunamadı: {cert_path}")
+    return cert_path, _private_file(rel(key), "İstemci anahtarı", strict)
 
 
 def load(path: str, *, strict_permissions: bool = True) -> AgentConfig:
@@ -112,12 +143,14 @@ def from_dict(doc: dict[str, Any], *, base: Path | None = None, strict_permissio
     usage_seconds = int(intervals.get("usage_seconds", 60))
     if not 10 <= usage_seconds <= 900:
         raise ConfigError("intervals.usage_seconds 10 ile 900 arasında olmalı.")
+    client_cert, client_key = _client_cert(orc, rel, url, strict_permissions)
     return AgentConfig(
         agent_id=str(need(doc, "agent_id", "")), app=app, env=env, orchestrator_url=url,
         token=_secret(rel(need(orc, "token_file", "orchestrator.")), "Belirteç", strict_permissions),
         public_key=public_key,
         database_url=_secret(rel(need(db, "url_file", "database.")), "Veritabanı adresi", strict_permissions),
         state_dir=rel(doc.get("state_dir") or "state"), ca_file=rel(orc["ca_file"]) if orc.get("ca_file") else None,
+        client_cert_file=client_cert, client_key_file=client_key,
         consumer_enabled=bool(cons.get("enabled", True)), reader_roles=readers, producer=producer,
         poll_seconds=int(intervals.get("poll_seconds", 5)), catalog_minutes=int(intervals.get("catalog_minutes", 15)),
         usage_seconds=usage_seconds)

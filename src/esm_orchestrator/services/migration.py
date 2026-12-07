@@ -24,7 +24,7 @@ from ..core import catalog as core_catalog
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
 from ..core.model import Contract
-from . import catalog
+from . import catalog, usage
 from .errors import ServiceError, forbidden, invalid, not_found
 from .requests import SPEC_KEYS, spec_to_sub
 
@@ -221,8 +221,26 @@ def overview(conn: Any, who: Actor, contract_id: int) -> dict[str, Any]:
             "env": s["env"], "status": s["status"], "health": s["health"], "local_schema": spec.get("local_schema"),
             "stage": st, "stage_label": STAGE_LABELS[st],
             "successor_subscription_id": succ_sub["id"] if succ_sub and st in ("requested", "parallel") else None,
-            "request_id": succ_sub["request_id"] if succ_sub else None, "counts": mapping["counts"]})
+            "request_id": succ_sub["request_id"] if succ_sub else None, "counts": mapping["counts"],
+            # "Taşıma bitti mi?" (ADR-0020): eski bağlantının son okuması; yan yana aşamada yenisininki de.
+            "usage": usage.brief(conn, s),
+            "successor_usage": usage.brief(conn, succ_sub) if succ_sub and st == "parallel" else None})
+        item = out["subscriptions"][-1]
+        item["looks_moved"] = looks_moved(item["usage"], item["successor_usage"])
     return out
+
+
+QUIET_DAYS = 7
+
+
+def looks_moved(old: dict[str, Any], new: dict[str, Any] | None) -> bool:
+    """Yan yana aşamada "taşıma bitmiş görünüyor": yeni bağlantı okunuyor, eskisi en az bir haftadır okunmuyor. Yalnız
+    yol gösterir; ölçüm "en az" bilgisidir (ADR-0020), eskisini kesme kararı tüketici sahibinindir."""
+    if not new or new.get("state") != "seen":
+        return False
+    if old.get("state") == "not_seen":
+        return old.get("observed_days", 0) >= QUIET_DAYS
+    return old.get("state") == "seen" and old.get("days", 0) >= QUIET_DAYS and new.get("days", 0) < old["days"]
 
 
 def for_subscription(conn: Any, sub_id: int) -> dict[str, Any]:

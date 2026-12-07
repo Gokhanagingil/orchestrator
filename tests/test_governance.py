@@ -93,7 +93,8 @@ def test_relaxing_needs_security_approver(env):
 def test_thresholds_validation_stale_and_withdraw(env):
     c = clients(env)
     s = c["izleyici"].get("/api/settings").json()
-    assert {i["key"] for i in s["settings"]} == {"approval_policy", "insights", "agent_token"} and s["can_propose"] is False
+    assert {i["key"] for i in s["settings"]} == {"approval_policy", "insights", "agent_token", "agent_mtls"}
+    assert s["can_propose"] is False
     insights = next(i for i in s["settings"] if i["key"] == "insights")["value"]
     for bad in ({**insights, "credential_max_age_days": 5}, {**insights, "bilinmeyen": 1},
                 {k: v for k, v in insights.items() if k != "agent_offline_minutes"}, insights):

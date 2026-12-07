@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .. import audit
+from ..core import clientcert
 from ..core.approvals import Actor
 from . import catalog, governance
 from .errors import forbidden, invalid, not_found
+
+log = logging.getLogger("esm_orchestrator")
 
 TOKEN_PREFIX = "esmag_"  # noqa: S105 - önek, sır değil
 
@@ -156,6 +160,27 @@ def hello(conn: Any, agent: dict[str, Any], version: str, capabilities: dict[str
                      {"capabilities": capabilities})
 
 
+def note_certificate(conn: Any, agent: dict[str, Any], verdict: Any, *, rejected: bool = False) -> None:
+    """Son görülen istemci sertifikası durumu (ADR-0021). Yalnız değişince yazılır ve denetim izine düşer (her istekte
+    yazmaz); ret, durum aynı kalsa da bir saatte bir tazelenir."""
+    changed = (agent.get("client_cert_status"), agent.get("client_cert_cn")) != (verdict.status, verdict.cn)
+    seen = agent.get("client_cert_seen_at")
+    if not changed and seen is not None and datetime.now(UTC) - seen < timedelta(hours=1):
+        return
+    conn.execute("UPDATE orc.agent SET client_cert_status = %s, client_cert_cn = %s, client_cert_seen_at = now() "
+                 "WHERE id = %s", (verdict.status, (verdict.cn or "")[:200] or None, agent["id"]))
+    if changed or rejected:
+        who = f"ajan:{agent['app']}-{agent['env']}"
+        label = clientcert.STATUS_LABELS[verdict.status] + (f" ({verdict.cn})" if verdict.cn else "")
+        if rejected:
+            log.warning("ajan isteği reddedildi: %s · %s, sertifika durumu %s", agent["app"], agent["env"], verdict.status)
+        if changed:
+            audit.record(conn, who, "agent_certificate_rejected" if rejected else "agent_certificate_changed", "agent",
+                         str(agent["id"]), f"{agent['app']} · {agent['env']} ajanı: {label}"
+                         + (" — istek reddedildi" if rejected else ""),
+                         {"status": verdict.status, "cn": verdict.cn, "rejected": rejected})
+
+
 def touch(conn: Any, agent: dict[str, Any]) -> None:
     conn.execute("UPDATE orc.agent SET last_seen_at = now() WHERE id = %s", (agent["id"],))
 
@@ -163,7 +188,8 @@ def touch(conn: Any, agent: dict[str, Any]) -> None:
 def list_agents(conn: Any) -> list[dict[str, Any]]:
     return conn.execute(
         "SELECT a.id, a.name, a.status, a.version, a.last_seen_at, a.created_at, a.created_by, a.token_hint, i.app, i.env, "
-        "a.capabilities, a.token_issued_at, a.token_expires_at, a.token_rotations, "
+        "a.capabilities, a.token_issued_at, a.token_expires_at, a.token_rotations, a.client_cert_status, "
+        "a.client_cert_cn, a.client_cert_seen_at, "
         "greatest(0, floor(extract(epoch FROM a.token_expires_at - now()) / 86400))::int AS token_days_left "
         "FROM orc.agent a JOIN orc.app_instance i ON i.id = a.instance_id "
         "WHERE a.status <> 'revoked' ORDER BY i.app, i.env").fetchall()

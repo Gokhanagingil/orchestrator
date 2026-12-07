@@ -73,6 +73,20 @@ export async function contractDetail(main, route) {
 }
 
 // Sürüm geçişi (ADR-0018): yardımcı hiçbir şeyi değiştirmez; adımlar dört gözlü taleplerdir.
+// Geçiş tablosunda kısa "son okuma" (ADR-0020): yan yana aşamada eski ve yeni bağlantı birlikte. Yenisi okunuyor,
+// eskisi bir haftadır okunmuyorsa "taşınmış görünüyor" (migration.looks_moved); karar tüketici sahibinindir.
+function readShort(u) {
+  if (u?.state === 'seen') return u.days ? `${u.days} gün önce` : 'bugün';
+  if (u?.state === 'not_seen') return `${u.observed_days} gündür görülmedi`;
+  return u?.state === 'stale' ? 'ölçüm eski' : 'ölçülmüyor';
+}
+function lastReadCell(s) {
+  if (!s.successor_usage) return h('span', { title: usageText(s.usage).textContent }, readShort(s.usage));
+  return h('span', { title: 'Üretici ajanı açık oturumlardan ölçer; çok kısa süren oturumlar görülmeyebilir.' },
+    `eski: ${readShort(s.usage)} · yeni: ${readShort(s.successor_usage)}`,
+    s.looks_moved ? [' ', badge('ready', 'Taşınmış görünüyor')] : null);
+}
+
 function migrationSection(m, isOwner, reload) {
   if (!m.successor) {
     if (m.predecessors.length) {
@@ -108,7 +122,8 @@ function migrationSection(m, isOwner, reload) {
     m.changes.length ? h('details', {}, h('summary', {}, `Sürümler arasındaki farklar (${m.changes.length})`),
       h('ul', { class: 'plain' }, m.changes.map((x) => h('li', {}, x.text, x.breaking ? [' ', badge('critical', 'Kırıcı')] : null)))) : null,
     m.subscriptions.length ? table([{ label: 'Tüketici', render: (s) => link(`#/baglanti/${s.id}`, s.consumer_name) }, { label: 'Ortam', key: 'env' },
-      { label: 'Sütunlar', render: (s) => countsText(s.counts) }, { label: 'Aşama', render: (s) => s.stage_label }, { label: '', render: action }], m.subscriptions)
+      { label: 'Sütunlar', render: (s) => countsText(s.counts) }, { label: 'Aşama', render: (s) => s.stage_label },
+      { label: 'Son okuma', render: lastReadCell }, { label: '', render: action }], m.subscriptions)
       : h('div', { class: 'notice ok' }, 'Eski sürümde etkin bağlantı kalmadı; üretici şemayı kaldırabilir.'),
     h('p', { class: 'small muted' }, 'Sıra: yeni sürüme yeni bağlantı (eski çalışmaya devam eder) → tüketici sorgularını yeni yerel şemaya taşır → eski bağlantı kesilir. Her adım dört gözlü taleptir; orkestratör sorgulara dokunmaz.'),
     form);

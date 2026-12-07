@@ -62,6 +62,14 @@ SPECS: dict[str, Spec] = {
         "verilen belirteçlere uygulanır.",
         (Field("lifetime_days", "Belirtecin geçerlilik süresi", "number", 7, 365, "gün"),),
         {"lifetime_days": 90}),
+    "agent_mtls": Spec(
+        "agent_mtls", "Ajan istemci sertifikası (mTLS)",
+        "Sertifikayı ters vekil kurum PKI'sinin ajan CA'sıyla doğrular; orkestratör adın ajanla eşleşmesine bakar "
+        "(CN=esm-agent.<uygulama>.<ortam>). Önce 'eşleşmeli'yi açın; Ajanlar ekranında bütün ajanların sertifikası "
+        "'Eşleşiyor' görününce 'zorunlu'yu açın. Kapatmak gevşetmedir (ADR-0021).",
+        (Field("bind", "Sunulan sertifika ajanla eşleşmeli", "flag"),
+         Field("required", "Ajan sertifikası zorunlu", "flag")),
+        {"bind": False, "required": False}),
 }
 
 

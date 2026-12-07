@@ -81,14 +81,17 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;     # eklemez, ezer: istemci sahte adres gönderemez
         proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-ESM-Client-Verify $ssl_client_verify;   # burada hep NONE: istemcinin gönderdiği geçmez
+        proxy_set_header X-ESM-Client-DN $ssl_client_s_dn;         # (ajan sertifikası, §6 ve ADR-0021)
     }
 }
 server { listen 80; server_name orkestrator.kurum.example; return 301 https://$host$request_uri; }
 ```
 
-Orkestratör `X-Forwarded-*` başlıklarına yalnız `ORC_TRUSTED_PROXY` adresinden gelince güvenir. Compose'ta bu adres,
-`frontend` ağının geçidi `172.30.0.1`'dir. Giriş denemesi sınırı istemci adresine göre işler; bu yüzden vekil
-`X-Forwarded-For`'u **ezmelidir**.
+Orkestratör `X-Forwarded-*` başlıklarına ve ajan sertifikası başlıklarına yalnız `ORC_TRUSTED_PROXY` adresinden gelince
+güvenir. Öteki adreslerden gelen istekte sertifika başlıklarını siler. Compose'ta bu adres, `frontend` ağının geçidi
+`172.30.0.1`'dir. Giriş denemesi sınırı istemci adresine göre işler; bu yüzden vekil `X-Forwarded-For`'u **ezmelidir**.
+Son iki satır mTLS kullanılmasa da kalmalıdır: istemci "sertifikam doğrulandı" başlığını kendisi gönderemesin.
 
 **İlk hesaplar.**
 
@@ -350,6 +353,79 @@ bağlantı başına son okuma zamanını katalogla gönderir (ADR-0020). Sorgu m
 genel üreticide ajan açtığı giriş rolüne kendisi gözlemci üye olur. Bu sürümden önce açılmış bağlantılarda ölçüm ilk
 kimlik yenilemesiyle başlar. Evren'de E-F10 gerekir.
 
+### İstemci sertifikası (mTLS, isteğe bağlı; ADR-0021)
+
+Kurum PKI'si makine bağlantılarında istemci sertifikası istiyorsa açılır. Belirtecin **yerine değil yanına** gelir.
+Kurum PKI'si yoksa açmayın: güvenlik kazancı yeni bir işletim yükünü karşılamaz (ADR-0021'deki tablo).
+
+**Kim ne yapar?**
+
+- **PKI ekibi:**
+  - ajanlara ayrılmış bir CA ya da ara CA açar (genel kurum CA'sı değil);
+  - her ajana `CN=esm-agent.<uygulama>.<ortam>` adlı istemci sertifikası verir (ör. `esm-agent.grc.uretim`);
+  - CRL yayımlar ve sertifikaları yeniler.
+- **Vekil sahibi:** ajanlar için ayrı bir dinleyici açar.
+- **Uygulama ekibi:** sertifikayı ve anahtarı ajan sunucusuna koyar.
+- **Panelde:** iki yönetici ayarı açar.
+
+**Ajan dinleyicisi (nginx).** Panel dinleyicisinden ayrıdır, yalnız `/agent/` iletir:
+
+```nginx
+server {
+    listen 8443 ssl;                                   # ya da ayrı ad: ajan.orkestrator.kurum.example
+    server_name orkestrator.kurum.example;
+    ssl_certificate     /etc/ssl/kurum/orkestrator.crt;
+    ssl_certificate_key /etc/ssl/kurum/orkestrator.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_client_certificate /etc/ssl/kurum/esm-ajan-ca.pem;   # yalnız ajan CA'sı (zincir: ara + kök)
+    ssl_crl /etc/ssl/kurum/esm-ajan-ca.crl;                  # PKI'nin yayımladığı CRL; yenilenince nginx -s reload
+    ssl_verify_depth 2;
+    ssl_verify_client optional;                        # bütün ajanlar hazır olunca: on
+    client_max_body_size 1m;
+    location /agent/ {
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-ESM-Client-Verify $ssl_client_verify;   # ezer: istemcinin gönderdiği geçmez
+        proxy_set_header X-ESM-Client-DN $ssl_client_s_dn;
+    }
+    location / { return 404; }
+}
+```
+
+Geçersiz, süresi dolmuş, iptal edilmiş ya da başka CA'dan sertifika sunan bağlantıyı nginx kendisi reddeder (400).
+Sertifikasız bağlantı `optional` iken geçer; ona orkestratör karar verir.
+
+**Ajan ayarı.** Anahtar 0600 olmalıdır, sahibi `esm-agent`; gevşek izinde ajan açılmaz:
+
+```yaml
+orchestrator:
+  url: https://orkestrator.kurum.example:8443        # ajan dinleyicisi
+  client_cert_file: /etc/esm-agent/grc-uretim/client.crt
+  client_key_file: /etc/esm-agent/grc-uretim/client.key
+```
+
+`esm-agent check` şunları gösterir:
+
+- sertifikanın adı ve bitişi;
+- orkestratörün sertifikayı nasıl gördüğü ("Eşleşiyor" olmalı);
+- sertifika sunulduğu hâlde orkestratör "yok" görüyorsa: ajan, sertifika istemeyen dinleyiciye bağlanıyor ya da vekil
+  başlıkları yazmıyor.
+
+**Geçiş sırası.**
+
+1. Ajan dinleyicisi açılır. Ajanlara sertifika verilir; ajan ayarları güncellenir, ajanlar yeniden başlatılır.
+2. **Ajanlar** ekranında kip satırı ve **Sertifika** sütunu görünür. Bütün ajanlar "Eşleşiyor" olana kadar beklenir.
+3. **Yönetim → Ajan istemci sertifikası (mTLS)**: "Sunulan sertifika ajanla eşleşmeli" açılır. İkinci bir yönetici
+   onaylar. Artık başka ajanın sertifikası reddedilir; sertifikasız ajan geçer.
+4. "Ajan sertifikası zorunlu" açılır. Sertifikasız ajan 403 alır.
+5. İsteğe bağlı: nginx'te `ssl_verify_client on;` yapılır. Sertifikasız bağlantı TLS'te kesilir, uygulamaya ulaşmaz.
+
+Ayarı kapatmak gevşetmedir; yalnız güvenlik onaylayıcısı onaylar. Sertifika yenilemesinde panelde bir şey yapılmaz: ad
+aynı kaldıkça yeni sertifika aynı dosya yoluna yazılır ve ajan yeniden başlatılır. Bitişe 30 gün kala **Öneriler**'de
+uyarı çıkar (7 gün kala kritik). Bir ajanı hemen kesmek için panelden ajan iptal edilir ya da sertifikası CRL'e eklenir.
+
 **Docker ile ajan** (genel bağdaştırıcı; Evren bağdaştırıcısı Evren aracına eriştiği için sunucuda önerilir):
 
 ```bash
@@ -377,6 +453,7 @@ ve durumdaki eski belirteci kendisi atar.
 | --- | --- | --- | --- |
 | Kullanıcı tarayıcıları | Ters vekil | 443/TLS | Panel |
 | Her ajan | Ters vekil | 443/TLS | Ajan API'si (`/agent/v1`); ajan çeker, orkestratör ajana bağlanmaz |
+| Her ajan (mTLS açıksa) | Ters vekil, ajan dinleyicisi | 8443/TLS (örnek) | İstemci sertifikasıyla ajan API'si (§6, ADR-0021) |
 | Orkestratör | Kendi PostgreSQL'i | 5432/TLS | Uygulama veritabanlarına **bağlantı yok** |
 | Ajan | Kendi uygulama veritabanı | 5432 | Çoğunlukla aynı makine ya da aynı ağ |
 | Tüketici **veritabanı sunucusu** | Üretici veritabanı | 5432/TLS | FDW bağlantısını veritabanı sunucusu açar (uygulama sunucusu değil) |
@@ -674,6 +751,10 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Bağlantı ekranında "Son okuma: Ölçülmüyor: üretici ajanı oturum zamanlarını göremiyor" | Bağlantı bu sürümden önce kuruldu (ajan giriş rolüne gözlemci üye değil) ya da Evren'de E-F10 yok | Kimlik yenileme talebi açın (genel üretici); Evren için E-F10 |
 | "Son okuma: Ölçülmüyor (üretici ajanı bildirmedi)" | Üretici ajanı eski sürüm ya da çevrimdışı | Ajanı güncelleyin; **Ajanlar** ekranında son görülmeye bakın |
 | "N gündür okuma görülmedi" ama tüketici kullandığını söylüyor | Kısa süren oturumlar (ör. dakikalık iş) örnekler arasında kalıyor | Öneriyi gerekçeyle kapatın; gerekirse `usage_seconds`'ı küçültün (en az 10) |
+| Ajan: "403 … Ajan sertifikası zorunlu; ajan sertifikasız bağlandı" | mTLS zorunlu; ajan ayarında sertifika yok ya da ajan panel dinleyicisine (443) bağlanıyor | `client_cert_file`/`client_key_file` ekleyin; `orchestrator.url` ajan dinleyicisini göstersin (§6) |
+| Ajan: "403 … Sertifikanın adı (…) bu ajanınki değil" | Başka ajanın sertifikası ya da ad kuralına uymayan sertifika | PKI'den `CN=esm-agent.<uygulama>.<ortam>` adlı sertifika isteyin |
+| Ajan: "400" ya da "orkestratöre ulaşılamadı: SSLError" ajan dinleyicisinde | Sertifika ajan CA'sından değil, süresi dolmuş ya da CRL'de; anahtar sertifikayla eşleşmiyor | `esm-agent check`; nginx hata günlüğünde `client SSL certificate verify error` satırına bakın |
+| `check`: "Sertifika sunuluyor ama orkestratöre ulaşmıyor" | Ajan sertifika istemeyen dinleyiciye bağlanıyor ya da vekil `X-ESM-Client-*` başlıklarını yazmıyor | Ajan dinleyicisinin adresini ve §6'daki nginx satırlarını denetleyin; `ORC_TRUSTED_PROXY` vekilin adresi olmalı |
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 
 ---

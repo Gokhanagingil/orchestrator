@@ -11,6 +11,7 @@ jobs:
     env:
       ORC_TEST_PG: postgresql://postgres:ci-only-not-a-secret@127.0.0.1:5432/postgres
       ORC_REQUIRE_BROWSER: "1"        # tarayıcı testi CI'da atlanmaz
+      ORC_REQUIRE_NGINX: "1"          # gerçek TLS'li mTLS testi (tests/test_mtls.py) CI'da atlanmaz
     steps:
       # Gerçek kurulumdaki gibi: TLS açık (FDW sslmode=require ile bağlanır) ve TCP'de scram-sha-256 (postgres_fdw süper
       # kullanıcı olmayan rolden parola ister). Servis konteyneri sunucu argümanı alamadığı için adımda başlatılır; imaj
@@ -37,6 +38,10 @@ jobs:
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
           npm ci --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" npx --no-install playwright install --with-deps chromium
+      # mTLS testi için ters vekil (ADR-0021). Çalıştırıcı imajında genellikle vardır; yoksa imzalı Ubuntu arşivinden.
+      # Yalnız test aracıdır: ürün imajına girmez, servis olarak başlatılmaz (test kendi geçici ayarıyla çalıştırır).
+      - name: nginx (mTLS testi; ürün imajına girmez)
+        run: command -v nginx || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nginx-light; }
       - name: Lint
         run: ruff check src tests tools
       - name: PostgreSQL hazır mı

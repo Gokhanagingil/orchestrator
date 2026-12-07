@@ -30,13 +30,18 @@ class HttpTransport:
     """Yalnız ``https://`` (yerel geliştirmede ``http://127.0.0.1``). Yalnız HTTP(S) işleyicisi kurulur: ``file:`` ve öteki
     şemalar açılamaz; yönlendirme izlenmez (belirteç başka adrese taşınmaz)."""
 
-    def __init__(self, base_url: str, token: str, ca_file: str | None = None, timeout: float = 30) -> None:
+    def __init__(self, base_url: str, token: str, ca_file: str | None = None, timeout: float = 30,
+                 client_cert: tuple[str, str] | None = None) -> None:
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("https", "http") or not parts.hostname or (
                 parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS):
             raise ValueError("orkestratör adresi https:// olmalı (yalnız yerel geliştirmede http://127.0.0.1)")
+        if client_cert and parts.scheme != "https":
+            raise ValueError("istemci sertifikası yalnız https:// ile kullanılır")
         self.base, self._token, self.timeout = base_url.rstrip("/"), token, timeout
         self.context = ssl.create_default_context(cafile=ca_file) if parts.scheme == "https" else None
+        if self.context and client_cert:            # mTLS (ADR-0021): sertifika ve anahtar dosyadan; anahtar ajanda kalır
+            self.context.load_cert_chain(certfile=client_cert[0], keyfile=client_cert[1])
         self._opener = urllib.request.OpenerDirector()
         for handler in (urllib.request.HTTPSHandler(context=self.context) if self.context else urllib.request.HTTPHandler(),
                         urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):

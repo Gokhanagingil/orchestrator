@@ -288,9 +288,11 @@ def cmd_notify_run(_args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
+    from .api import proxy
     from .api.app import create_app
     app = create_app(_settings())
-    uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips=args.forwarded_allow_ips,
+    # Vekil başlıkları (X-Forwarded-*, ajan sertifikası) yalnız güvenilen adresten: proxy.wrap (ADR-0021).
+    uvicorn.run(proxy.wrap(app, args.forwarded_allow_ips), host=args.host, port=args.port, proxy_headers=False,
                 server_header=False, log_level="info")
     return 0
 
@@ -342,7 +344,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve", help="web sunucusunu başlat")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8095)
-    s.add_argument("--forwarded-allow-ips", default="127.0.0.1", help="X-Forwarded-For'a güvenilecek ters vekil adresleri")
+    s.add_argument("--forwarded-allow-ips", default="127.0.0.1",
+                   help="X-Forwarded-For'a ve ajan sertifikası başlıklarına güvenilecek ters vekil adresleri")
     s.set_defaults(fn=cmd_serve)
     return p
 

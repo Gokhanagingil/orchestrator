@@ -9,6 +9,10 @@ orchestrator:
   token_file: /etc/esm-agent/grc-test/token         # panelde bir kez gösterilen belirteç; 0600, sahibi esm-agent
   public_key_file: /etc/esm-agent/grc-test/orchestrator.pub   # plan imzasını doğrulayan açık anahtar (parmak izi panelde)
   # ca_file: /etc/esm-agent/kurum-ca.pem            # orkestratör sertifikası kurum CA'sıyla imzalıysa
+  # İstemci sertifikası (mTLS, isteğe bağlı; ADR-0021, KURULUM §6): CN=esm-agent.<app>.<env>; anahtar 0600.
+  # url bu durumda ajan dinleyicisini gösterir (ör. https://orkestrator.kurum.example:8443).
+  # client_cert_file: /etc/esm-agent/grc-test/client.crt
+  # client_key_file: /etc/esm-agent/grc-test/client.key
 database:
   # İçerik örneği: postgresql://esm_agent@db.kurum.example:5432/grc?sslmode=verify-full
   # Parola ajan rolünündür (bootstrap-sql ile açılır); dosya 0600, sahibi esm-agent.

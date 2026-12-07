@@ -41,7 +41,8 @@ olur ("DBA gerekmesin" hedefiyle çelişir). ASVS 2 uzun ömürlü sırların s�
 - **İki belirtecin süre boyunca birlikte geçerli kalması.** Çalınan eski belirteç gereğinden uzun yaşardı. Terfi anında
   eskisini bırakmak pencereyi bir döngüye indirir.
 - **mTLS istemci sertifikası.** Daha güçlüdür ama kurum PKI'si ve sertifika dağıtımı ister. Yol haritasında seçenek
-  olarak kalır.
+  olarak kalır. *Sonra (07.12.2026): ADR-0021 ile belirtecin yanında isteğe bağlı seçenek oldu. Oradaki değerlendirme:
+  yalnız belirteç sunucu dışına sızarsa daha güçlüdür; ajan sunucusu ele geçerse fark yoktur.*
 
 ## Sonuçlar
 

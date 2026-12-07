@@ -89,6 +89,8 @@ try {
   await page.getByRole('button', { name: 'Kapanış tarihini kaydet' }).click();
   await page.getByText('Kapanış tarihi kaydedildi; tüketicilere öneri düşer.').waitFor();
   await page.getByText(/Eski sürümün kapanış tarihi \d{2}\.\d{2}\.\d{4} \((89|90|91) gün kaldı\)/).first().waitFor();
+  await page.getByRole('columnheader', { name: 'Son okuma' }).waitFor();          // "taşıma bitti mi?" (ADR-0020)
+  await page.getByRole('cell', { name: '3 gün önce', exact: true }).waitFor();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/07-surum-gecisi.png`, fullPage: true });
   await page.getByRole('link', { name: 'Geçişi başlat' }).click();
   await page.getByRole('heading', { name: 'Yeni sürüme geçiş' }).waitFor();
@@ -145,10 +147,16 @@ try {
   await page.goto(`${BASE}/#/ajanlar`);
   await page.getByRole('cell', { name: /…\S{4} (89|90) gün/ }).first().waitFor();
   step('ajan kaydı: belirteç bir kez gösterildi, listede kalan süre');
+  // Ajan sertifikası (ADR-0021): bir ajan sertifika sunduğu için kip satırı ve sütun görünür.
+  await page.getByText('Ajan sertifikası (mTLS): kapalı. 1 / 1 ajan sertifikayla bağlanıyor.').waitFor();
+  await page.getByRole('columnheader', { name: 'Sertifika' }).waitFor();
+  await page.getByRole('cell', { name: 'Eşleşiyor' }).waitFor();
+  step('ajan sertifikası: kip ve hazırlık satırı, sertifika sütunu');
 
   await page.goto(`${BASE}/#/yonetim`);
   await page.getByRole('heading', { name: 'İmza anahtarı' }).waitFor();
   await page.getByRole('heading', { name: 'Bildirim kanalları' }).waitFor();
+  await page.getByRole('heading', { name: 'Ajan istemci sertifikası (mTLS)' }).waitFor();
   await page.getByText('SMTP ayarlı değil').waitFor();
   const thresholds = page.locator('section', { has: page.getByRole('heading', { name: 'Öneri eşikleri' }) });
   await thresholds.getByLabel('FDW parolasının en çok yaşı (gün)').fill('120');

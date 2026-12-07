@@ -325,7 +325,7 @@ def apply_now(rid: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
 
 @router.get("/agents")
 def list_agents(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
-    return {"items": agents.list_agents(ctx.conn)}
+    return {"items": agents.list_agents(ctx.conn), "mtls": governance.current(ctx.conn, "agent_mtls")}
 
 
 @router.post("/apps/{key}/instances/{env}/agent", status_code=201)
