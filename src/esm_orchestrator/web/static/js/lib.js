@@ -23,19 +23,47 @@ export async function api(method, path, body) {
   }
   let data = {};
   try { data = await res.json(); } catch { data = {}; }
-  if (!res.ok) {
-    const err = data.error || {};
-    if (res.status === 401 && err.code === 'unauthenticated' && state.user) {
-      // Yalnız açık bir oturum düştüyse haber ver; ilk açılışta oturum yokluğu olağandır.
-      state.user = null;
-      window.dispatchEvent(new CustomEvent('orc:logout'));
-    }
-    if (res.status === 403 && err.code === 'password_change_required') {
-      window.dispatchEvent(new CustomEvent('orc:password'));
-    }
-    throw new ApiError(res.status, err.code || 'error', err.message || 'İstek başarısız.', err.details);
-  }
+  if (!res.ok) throw failure(res, data);
   return data;
+}
+
+function failure(res, data) {
+  const err = data.error || {};
+  if (res.status === 401 && err.code === 'unauthenticated' && state.user) {
+    // Yalnız açık bir oturum düştüyse haber ver; ilk açılışta oturum yokluğu olağandır.
+    state.user = null;
+    window.dispatchEvent(new CustomEvent('orc:logout'));
+  }
+  if (res.status === 403 && err.code === 'password_change_required') {
+    window.dispatchEvent(new CustomEvent('orc:password'));
+  }
+  return new ApiError(res.status, err.code || 'error', err.message || 'İstek başarısız.', err.details);
+}
+
+// Dosya indirme (CSV dışa aktarımı): POST + CSRF; yanıt bu sayfada oluşturulan blob bağlantısıyla kaydedilir.
+export async function download(path, body) {
+  const headers = { Accept: 'text/csv', 'Content-Type': 'application/json' };
+  if (state.csrf) headers['X-CSRF-Token'] = state.csrf;
+  let res;
+  try {
+    res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body || {}), credentials: 'same-origin', cache: 'no-store' });
+  } catch {
+    throw new ApiError(0, 'network', 'Sunucuya ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.');
+  }
+  if (!res.ok) {
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
+    throw failure(res, data);
+  }
+  const match = /filename="([A-Za-z0-9._-]{1,100})"/.exec(res.headers.get('content-disposition') || '');
+  const name = match ? match[1] : 'disa-aktarim.csv';
+  const url = URL.createObjectURL(await res.blob());
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return { name, rows: Number(res.headers.get('x-esm-rows') || 0), truncated: res.headers.get('x-esm-truncated') === '1' };
 }
 
 // h('div', {class: 'x', onclick: fn}, 'metin', child) — metinler textContent olarak eklenir.

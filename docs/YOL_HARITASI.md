@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 11). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 12). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -21,6 +21,8 @@ sahibine yazılır.
 | Öneri, sapma, sağlık, etki, katılım analizi | Tamam | API ve uçtan uca testler | — |
 | Bildirimler: panel, giden kutusu, e-posta, Teams/webhook (ADR-0014) | Tamam | PostgreSQL + yerel HTTPS/SMTP sunucusu + tarayıcı testleri | Kurumun gerçek SMTP ve Teams kanalıyla denenmedi |
 | Sızmış parola denetimi (ADR-0015, ASVS 2.1.7) | Tamam (liste konunca) | Birim + API testleri | Listeyi kurum koyar |
+| Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1) | Tamam | İki uygulama örneği ve eşzamanlı deneme testleri | Kilitleme saldırısı: OIDC ile kapanır |
+| KVKK envanteri ve denetim dışa aktarımı (ADR-0017) | Tamam | API + tarayıcıda indirme testi | — |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası, SBOM |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
 | **Öteki uygulamalardaki düzenlemeler** | **0 / 17 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
@@ -55,6 +57,7 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 - Bildirim kanalı bağlı ve deneme bildirimi geçti (Yönetim → Bildirim kanalları); sızmış parola listesi yerinde
   (`check`'te `!` yok).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
+- KVKK kişisel veri envanteri dışa aktarıldı ve veri sorumlusunun envanterine eklendi (Denetim izi → Dışa aktar).
 
 ## 3. Yapılacaklar (orkestratör)
 
@@ -65,6 +68,12 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 12, 07.12.2026):
+
+- paylaşımlı deneme sınırı (PostgreSQL, bütün örneklerde ortak) ve parola değiştirme sınırı (ADR-0016),
+- KVKK kişisel veri envanteri, talep geçmişi ve denetim izinin CSV dışa aktarımı (ADR-0017),
+- CI eylemleri Node 24 sürümlerine sabitlendi, checkout git kimliğini bırakmıyor.
 
 Bitti (Adım 11, 07.12.2026):
 
@@ -84,17 +93,15 @@ Bitti (Adım 10, 06–07.12.2026):
 1. **ITSM değişiklik kaydı entegrasyonu** (I-F2). Bağlantı talebi ITSM'de değişiklik kaydı olarak açılır; onaylar
    ITSM'in değişiklik danışma kurulundan da gelebilir. *Onay sürecinin sahibi ITSM; orkestratör kaydı açar ve sonucu
    okur.*
-2. **Paylaşımlı giriş sınırı.** Birden çok orkestratör örneği için sayaç PostgreSQL'de tutulur.
-3. **Ajan kimliği için mTLS seçeneği** (ADR-0012). Kurum PKI'si varsa taşıyıcı belirtecin yanında istemci sertifikası.
+2. **Ajan kimliği için mTLS seçeneği** (ADR-0012). Kurum PKI'si varsa taşıyıcı belirtecin yanında istemci sertifikası.
    *Orkestratörün işi*; sertifika dağıtımı kurumun altyapısında.
-4. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
-5. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
+3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
+4. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
    sürümün kapanış tarihi.
-6. **Denetim dışa aktarımı** (CSV/PDF): onaylar, bağlantı geçmişi, kişisel veri erişimleri (KVKK envanteri için).
-7. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
-8. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
+5. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
+6. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
    bağımlılığı).
-9. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
+7. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
    bağlantıya "kes" önerisi. Araştırma gerekiyor: yabancı tablolar `pg_stat_user_tables`'ta sayılmaz.
 
 ### İleride
@@ -142,10 +149,14 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
     ekibine açardım: başlıklar iş verisi taşımasa da hangi uygulamanın hangisine bağlandığını gösterir.
 14. **Sızmış parola listesini yılda iki kez güncellerdim** ve `check`'i izleme sistemine bağlardım; liste kaybolursa
     yeni parola kabul edilmediği için sorun hemen görünür. OIDC gelince bu yalnız acil durum hesaplarını korur.
+15. **KVKK envanterini orkestratörden alırdım, elle tutmazdım.** Her yeni kişisel veri bağlantısından sonra ve yılda
+    bir kez kişisel veri envanterini dışa aktarıp veri sorumlusuna verirdim. "Sınıfın kaynağı: orkestratörün tahmini"
+    yazan satırları üretici sahibine onaylatırdım; tahmin tutucudur ama envanterde sahibin kararı olmalı.
 
 ## 5. Bilinen sınırlar
 
 - Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk); bildirimler en geç bir işçi turunda (30 sn) çıkar.
+- Hesap kilidi kilitleme saldırısına açıktır: kullanıcı adını bilen biri hesabı tekrar tekrar kilitleyebilir (ADR-0016). OIDC ve çok etkenli doğrulamayla kapanır.
 - Bildirim tercihi kanal bazındadır (e-posta açık/kapalı), tür bazında değildir. Sorunlu (çalışmayan değil) bağlantı
   uyarısı bildirim üretmez; panelde öneri olarak kalır.
 - Veri sınıfı tahmini kurallıdır ve tutucudur (ör. `phone_model` kişisel sayılır); düzeltmeyi üretici sahibi yapar.

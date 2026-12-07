@@ -18,6 +18,7 @@ from typing import Any
 from .. import audit
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
+from ..security import ratelimit
 from . import agents, catalog, governance, identity, insights, requests
 from .channels import ChannelError, Channels, Message
 from .errors import forbidden, invalid
@@ -265,6 +266,8 @@ def run_once(pool: Any, settings: Any, channels: Channels) -> dict[str, Any]:
                                          keys=keys)
         conn.commit()
         result.update(deliver(conn, channels, settings.public_url))
+        result["rate_limit_purged"] = ratelimit.purge(conn)
+        conn.commit()
     return result
 
 

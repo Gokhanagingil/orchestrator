@@ -19,6 +19,7 @@ hesabı istedi (06.12.2026).
 2. **Hesap kilidi ve hız sınırı.** Art arda 5 hatalı girişte hesap 15 dakika kilitlenir (ayarlanabilir). IP başına
    5 dakikada 20 deneme. Hatalı giriş, bilinmeyen kullanıcı ve kilit için **aynı ileti** gösterilir (kullanıcı adı
    sızmaz); bilinmeyen kullanıcıda da aynı maliyette sahte doğrulama yapılır. Her deneme denetim izine yazılır.
+   *(07.12.2026: IP sınırı artık PostgreSQL'de ve bütün örneklerde ortak; parola değiştirme de sınırlı — ADR-0016.)*
 3. **Sunucu tarafı oturum.** Çerezde yalnız 256 bit rastgele belirteç vardır; veritabanında yalnız SHA-256 özeti.
    Çerez `__Host-` önekli, `Secure`, `HttpOnly`, `SameSite=Strict`. Boşta 30 dakika, toplam 12 saat. Girişte ve parola
    değişiminde yeni belirteç verilir (oturum sabitlemeye karşı). Parola değişince ya da hesap kapanınca bütün oturumlar

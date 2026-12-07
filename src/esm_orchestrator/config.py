@@ -256,4 +256,6 @@ def from_env(env: Mapping[str, str] | None = None) -> Settings:
         notify_interval_seconds=_interval(env),
         lockout_threshold=_int(env, "ORC_LOCKOUT_THRESHOLD", 5, 3, 20),
         lockout_minutes=_int(env, "ORC_LOCKOUT_MINUTES", 15, 1, 1440),
+        login_attempts_per_ip=_int(env, "ORC_LOGIN_ATTEMPTS_PER_IP", 20, 5, 1000),
+        login_window_seconds=_int(env, "ORC_LOGIN_WINDOW_SECONDS", 300, 60, 3600),
     )

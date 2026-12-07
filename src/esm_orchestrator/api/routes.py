@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse
 
 from .. import __version__, audit
 from ..core import approvals
-from ..security import sessions
-from ..services import agents, catalog, dispatch, governance, identity, requests
-from ..services.errors import forbidden, not_found
+from ..security import ratelimit, sessions
+from ..services import agents, catalog, dispatch, export, governance, identity, requests
+from ..services.errors import ServiceError, forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
 
@@ -48,9 +48,10 @@ def login(body: schemas.LoginIn, request: Request, response: Response, conn: Any
     s = settings(request)
     check_origin(request, s)
     ip = client_ip(request)
-    if not request.app.state.login_limiter.allow(ip):
-        return JSONResponse(status_code=429, content=error_body(
-            "rate_limited", "Çok fazla giriş denemesi. Birkaç dakika sonra yeniden deneyin."))
+    wait = ratelimit.hit(conn, "login", ratelimit.client_key(ip), limit=s.login_attempts_per_ip,
+                         window_seconds=s.login_window_seconds)
+    if wait is not None:
+        return _too_many(wait, "Çok fazla giriş denemesi. Birkaç dakika sonra yeniden deneyin.")
     result = identity.login(conn, body.username, body.password, client_ip=ip, allow_demo=s.allow_demo,
                             threshold=s.lockout_threshold, lockout_minutes=s.lockout_minutes)
     if not result.ok:
@@ -67,6 +68,10 @@ def login(body: schemas.LoginIn, request: Request, response: Response, conn: Any
                             client_ip=ip, user_agent=request.headers.get("user-agent", ""))
     _set_cookie(response, s, token)
     return _session_view(conn, user["username"], token, s)
+
+
+def _too_many(wait: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=429, content=error_body("rate_limited", message), headers={"Retry-After": str(wait)})
 
 
 def _set_cookie(response: Response, s: Any, token: str) -> None:
@@ -90,7 +95,21 @@ def logout(response: Response, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
 
 @router.post("/session/password")
 def change_password(body: schemas.PasswordIn, request: Request, response: Response, ctx: Ctx = Depends(auth)) -> Any:
-    identity.set_password(ctx.conn, ctx.username, ctx.username, body.new, current=body.current)
+    # Ele geçirilmiş oturumla şu anki parolanın denenmesine karşı: kullanıcı başına, bütün örneklerde ortak sınır.
+    s = ctx.settings
+    wait = ratelimit.hit(ctx.conn, "password_change", ctx.username, limit=s.lockout_threshold,
+                         window_seconds=s.lockout_minutes * 60)
+    if wait is not None:
+        return _too_many(wait, "Çok fazla parola değiştirme denemesi. Biraz sonra yeniden deneyin.")
+    try:
+        identity.set_password(ctx.conn, ctx.username, ctx.username, body.new, current=body.current)
+    except ServiceError as exc:
+        if exc.code != "wrong_password":
+            raise
+        # Hata yanıtı döndürülür, istisna değil: işlem kaydedilsin ki deneme sayılsın ve iz kalsın.
+        audit.record(ctx.conn, ctx.username, "password_change_failed", "user", ctx.username,
+                     "Parola değiştirme: şu anki parola hatalı", {"ip": ctx.ip})
+        return JSONResponse(status_code=exc.status, content=error_body(exc.code, exc.message))
     # Parola değişince bütün oturumlar düşer; bu tarayıcıya yeni oturum açılır (oturum sabitlemeye karşı yeni belirteç).
     user = ctx.conn.execute("SELECT session_version FROM orc.user_account WHERE username = %s", (ctx.username,)).fetchone()
     sessions.destroy_all(ctx.conn, ctx.username)
@@ -380,4 +399,14 @@ def audit_list(object_type: str | None = Query(default=None, max_length=30),
 def audit_verify(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     ctx.require(*AUDIT_ROLES)
     return audit.verify(ctx.conn)
+
+
+@router.post("/export/{report}")
+def export_report(report: str, body: schemas.ExportIn, ctx: Ctx = Depends(auth)) -> Response:
+    """CSV dışa aktarımı (ADR-0017). POST: dışa aktarma denetim izine yazılır, CSRF ister."""
+    ctx.require(*AUDIT_ROLES)
+    name, content, rows = export.build(ctx.conn, ctx.username, report, start=body.start, end=body.end)
+    return Response(content, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store",
+        "X-ESM-Rows": str(rows), "X-ESM-Truncated": "1" if rows >= export.MAX_ROWS else "0"})
 

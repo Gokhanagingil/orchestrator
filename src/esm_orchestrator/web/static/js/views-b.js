@@ -1,7 +1,7 @@
 // Görünümler (2): katalog, bağlantılar, bağlantı sihirbazı, talepler, onay kutusu, denetim izi, yönetim.
 import {
   api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, confirmDialog, hasRole, owns,
-  kv, link, lower, loading,
+  kv, link, lower, loading, download,
 } from './lib.js';
 import { notifySection } from './views-c.js';
 
@@ -406,9 +406,31 @@ export async function auditView(main, route) {
     h('div', { class: 'row' }, types.map(([k, l]) => h('a', { class: k === type ? 'btn primary' : 'btn', href: `#/denetim${k ? `?tur=${k}` : ''}` }, l)),
       h('button', { type: 'button', onclick: async () => {
         try { const v = await api('GET', '/api/audit/verify'); mount(result, h('div', { class: `notice ${v.ok ? 'ok' : 'bad'}`, role: 'status' }, v.ok ? `Zincir sağlam: ${v.count} kayıt doğrulandı.` : `Zincir ${v.broken_at} numaralı kayıtta bozulmuş! Güvenlik ekibine bildirin.`)); } catch (err) { toast(err.message, true); }
-      } }, 'Zinciri doğrula')), result,
+      } }, 'Zinciri doğrula')), result, exportSection(),
     table([{ label: 'Zaman', render: (e) => fmtDate(e.at) }, { label: 'Kim', key: 'actor' }, { label: 'İşlem', key: 'action_label' },
       { label: 'Açıklama', key: 'summary' }, { label: 'Nesne', render: (e) => (e.object_type === 'request' ? link(`#/talep/${e.object_id}`, `T-${e.object_id}`) : `${e.object_type} ${e.object_id || ''}`) }], data.items));
+}
+
+// Dışa aktarma (ADR-0017): üç düğme ve isteğe bağlı tarih aralığı. Her dışa aktarma denetim izine yazılır.
+function exportSection() {
+  const start = h('input', { type: 'date' });
+  const end = h('input', { type: 'date' });
+  const range = () => ({ start: start.value || null, end: end.value || null });
+  const run = (report, body) => async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await download(`/api/export/${report}`, body());
+      toast(`${r.name} indirildi (${r.rows} satır).${r.truncated ? ' İlk 50.000 satır alındı; tarih aralığını daraltın.' : ''}`);
+    } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+  };
+  return section('Dışa aktar (CSV)',
+    h('p', { class: 'small muted' }, 'Kişisel veri envanteri bugün açık bağlantılarda kimin hangi kişisel sütunu, hangi amaçla ve kimin onayıyla okuduğunu gösterir (KVKK envanteri için). Tarih aralığı talep geçmişi ve denetim izi içindir; boş bırakılırsa hepsi alınır. Dosya Excel\'de doğrudan açılır; dışa aktarma denetim izine yazılır.'),
+    h('div', { class: 'row' }, field('Başlangıç', start), field('Bitiş', end)),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'primary', onclick: run('kisisel-veri', () => ({})) }, 'Kişisel veri envanteri'),
+      h('button', { type: 'button', onclick: run('talepler', range) }, 'Talep ve onay geçmişi'),
+      h('button', { type: 'button', onclick: run('denetim-izi', range) }, 'Denetim izi')));
 }
 
 export async function adminView(main) {

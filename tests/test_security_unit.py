@@ -9,7 +9,7 @@ import pytest
 from esm_orchestrator import audit
 from esm_orchestrator.config import ConfigError, from_env
 from esm_orchestrator.security import passwords, sessions
-from esm_orchestrator.security.ratelimit import SlidingWindow
+from esm_orchestrator.security.ratelimit import client_key, hit
 
 
 def test_production_requires_secret_file_and_https(tmp_path):
@@ -58,12 +58,17 @@ def test_csrf_is_bound_to_session():
     assert not sessions.csrf_ok(a, None) and not sessions.csrf_ok(a, "")
 
 
-def test_sliding_window():
-    w = SlidingWindow(3, 10)
-    assert all(w.allow("ip", now=t) for t in (0, 1, 2))
-    assert not w.allow("ip", now=3)
-    assert w.allow("ip", now=11)
-    assert w.allow("other", now=3)
+def test_rate_limit_key_and_arguments():
+    assert client_key("10.1.2.3") == "10.1.2.3"
+    assert client_key("::ffff:10.1.2.3") == "10.1.2.3"                         # IPv4 eşlemeli IPv6
+    assert client_key("2001:db8:1:2:aaaa::1") == client_key("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert client_key("2001:db8:1:3::1") != client_key("2001:db8:1:2::1")
+    assert client_key("testclient") == "testclient" and client_key("") == "bilinmiyor"
+    assert len(client_key("x" * 500)) == 64
+    with pytest.raises(ValueError):
+        hit(None, "baska", "k", limit=1, window_seconds=1)
+    with pytest.raises(ValueError):
+        hit(None, "login", "k", limit=0, window_seconds=1)
 
 
 def test_audit_scrub_and_digest():

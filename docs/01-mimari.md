@@ -34,7 +34,7 @@ orkestratörden geçmez: tüketici veritabanı üretici veritabanına doğrudan 
 | Çekirdek (`esm_orchestrator.core`) | Saf alan mantığı: doğrulama, plan, Türkçe açıklama, SQL önizleme, sapma, öneri, katılım analizi, veri sınıfı tahmini | Python, G/Ç yok |
 | Orkestratör veritabanı | İstenen durum, talepler, işler, anlık görüntüler, öneriler, denetim izi | PostgreSQL 16 (`orc` şeması) |
 | Ajan (`esm_agent`) | Planı doğrular ve uygular, katalog anlık görüntüsü ve sağlık ölçümü gönderir | Python, psycopg, cryptography |
-| Bildirim işçisi (ADR-0014) | Sunucu içinde arka plan görevi: öneri motorunu ve bildirimleri yeniler, giden kutusunu kurumun SMTP sunucusuna ve Teams/webhook adresine gönderir (orkestratörden dışarı giden tek bağlantı) | Standart kitaplık (`smtplib`, `urllib`) |
+| Bildirim işçisi (ADR-0014) | Sunucu içinde arka plan görevi: öneri motorunu ve bildirimleri yeniler, giden kutusunu kurumun SMTP sunucusuna ve Teams/webhook adresine gönderir (orkestratörden dışarı giden tek bağlantı); hakkı dolmuş deneme sınırı satırlarını siler (ADR-0016) | Standart kitaplık (`smtplib`, `urllib`) |
 
 ## Akışlar
 
@@ -93,6 +93,7 @@ gerçek veriyle yeniden değerlendirilir.
 | `onboarding` | Katılım analizi: yanıtlar, rapor |
 | `audit_event` | Zincirli denetim izi (yalnız eklenir) |
 | `notification`, `notification_outbox` | Kişinin panel bildirimleri (konu başına bir); e-posta ve webhook giden kutusu (yeniden deneme) |
+| `rate_limit` | Paylaşımlı deneme sınırı (giriş: istemci ağı, parola değiştirme: kullanıcı); anahtar başına tek satır, hakkı dolunca silinir (ADR-0016) |
 | `user_account`, `user_role`, `app_owner`, `web_session` | Yerel kimlik, roller, uygulama sahipliği, oturum |
 
 ## Bağımlılık yönü

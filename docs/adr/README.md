@@ -19,3 +19,5 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0013](0013-imza-anahtari-yenileme.md) | İmza anahtarı kesintisiz yenilenir: mevcut anahtarla imzalı güven bildirimi, sıradaki anahtar, kalıcı emeklilik |
 | [0014](0014-bildirimler.md) | Bildirimler türetilir (onay kutusu, ayar önerisi, öneri motoru); yalnız başlık ve panel bağlantısı taşır; giden kutusu ve yeniden denemeyle e-posta (SMTP) ve Teams/genel webhook |
 | [0015](0015-sizmis-parola-denetimi.md) | Sızmış parola denetimi kurumun sıralı SHA-1 listesinde ikili aramayla; dışarıya istek yok; parola belirlerken kapalı başarısızlık, girişte zorunlu değişim |
+| [0016](0016-paylasimli-deneme-siniri.md) | Paylaşımlı deneme sınırı: PostgreSQL'de anahtar başına tek satırlık kova (GCRA); giriş istemci ağı başına, parola değiştirme kullanıcı başına; bütün örneklerde ortak |
+| [0017](0017-denetim-disa-aktarimi.md) | Denetim dışa aktarımı: KVKK kişisel veri envanteri, talep ve onay geçmişi, denetim izi; CSV (BOM, `;`, formül kaçışı); POST + CSRF, yetkili roller, her dışa aktarma denetim izinde |

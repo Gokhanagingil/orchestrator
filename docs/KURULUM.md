@@ -175,6 +175,7 @@ okuyabiliyorsa) orkestratör üretim kipinde açılmaz.
 | `ORC_SESSION_IDLE_MINUTES` | 30 | Boşta oturum süresi (5–480) |
 | `ORC_SESSION_MAX_HOURS` | 12 | En uzun oturum (1–24) |
 | `ORC_LOCKOUT_THRESHOLD` / `ORC_LOCKOUT_MINUTES` | 5 / 15 | Art arda hatalı giriş kilidi |
+| `ORC_LOGIN_ATTEMPTS_PER_IP` / `ORC_LOGIN_WINDOW_SECONDS` | 20 / 300 | İstemci ağı başına giriş denemesi sınırı; bütün örneklerde ortak (ADR-0016) |
 | `ORC_ALLOW_DEMO` | 0 (üretim) | Demo hesaplarının girişi |
 | `ORC_BREACHED_PASSWORDS_FILE` | — | Sızmış parola listesi (§10); yoksa `check` uyarır |
 | `ORC_SMTP_HOST`, `ORC_SMTP_PORT`, `ORC_SMTP_TLS`, `ORC_SMTP_FROM`, `ORC_SMTP_USERNAME`, `ORC_SMTP_PASSWORD_FILE` | — | E-posta bildirimi (§10); parola dosyadan |
@@ -503,6 +504,17 @@ Tutarsız birleşimde (sıradaki anahtar mevcutla aynı, emekli listesinde kulla
 Bu ajanların sunucusunda `orchestrator.pub` yeni açık anahtarla değiştirilip ajan yeniden başlatılır. Ajanın yerel
 değişmezleri, sızan anahtarla imzalanmış bir işin bile yapabileceklerini sınırlar (ADR-0002).
 
+**Denetim ve KVKK raporları (ADR-0017).** **Denetim izi → Dışa aktar (CSV)** üç rapor verir: kişisel veri
+envanteri (bugün kim, hangi kişisel sütunu, hangi amaçla, kimin onayıyla, ne zamandan beri okuyor), talep ve onay
+geçmişi, denetim izi. Platform yöneticisi, denetçi ve güvenlik onaylayıcısı alabilir; her dışa aktarma denetim izine
+yazılır. Dosya Türkçe Excel'de doğrudan açılır (`;` ayraç, UTF-8). Kişi adı taşıdığı için kurumun belge kuralıyla
+saklanır. KVKK envanteri güncellenirken (yılda en az bir kez ve her yeni kişisel veri bağlantısından sonra) envanter
+dosyası alınıp veri sorumlusunun envanterine eklenir.
+
+**Birden çok sunucu.** Orkestratör aynı veritabanına bağlı birden çok örnekle çalışabilir. Giriş denemesi sınırı,
+hesap kilidi, bildirim türetme ve gönderimi örnekler arasında ortaktır (ADR-0014, ADR-0016). Yük dengeleyicide yapışkan
+oturum gerekmez: oturum veritabanındadır.
+
 **İzleme.** `GET /api/health` (veritabanı dahil) yük dengeleyici ve izleme sistemi içindir. Panelde **Genel bakış**
 sorunlu bağlantıları ve kritik önerileri, **Ajanlar** ekranı son görülme zamanını gösterir. Günlüklerde parola, belirteç
 ve bağlantı adresi yoktur.
@@ -618,6 +630,8 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Bağlantı "sağlıksız", sapma: "sütun yetkisi yok" | Üreticide yetki elle değiştirilmiş | Öneri ekranındaki eylemle ya da kimlik yenileme ve değişiklik talebiyle onarın |
 | Sapma: "sapma denetimi bir sonraki katalogda" | Bağlantı değişti, tüketici kataloğu henüz gelmedi | Bekleyin (en geç 15 dk) ya da ajanda `esm-agent once --config …` |
 | Giriş: "Giriş başarısız." ve sonra kilit | 5 hatalı deneme (15 dk kilit) | Bekleyin ya da yönetici parolayı sıfırlasın |
+| Giriş: "Çok fazla giriş denemesi" (429) | Aynı ağdan 5 dakikada 20'den çok deneme; NAT ya da vekil arkasındaki çok kullanıcı tek adres görünüyor olabilir | `Retry-After` kadar bekleyin. Vekilin `X-Forwarded-For`'u doğru ilettiğini ve `ORC_TRUSTED_PROXY`'yi denetleyin; gerekirse `ORC_LOGIN_ATTEMPTS_PER_IP` |
+| Dışa aktarılan CSV'de hücre `'=` ile başlıyor | Formül enjeksiyonuna karşı kaçış (ADR-0017) | Bilinçli; metin olduğu gibi okunur |
 | Sunucu açılmıyor: "ORC_BREACHED_PASSWORDS_FILE: … biçimi" ya da "sıralı değil" | Liste NTLM ya da "ordered by count" sürümü, ya da sıkıştırılmış | SHA-1 "ordered by hash" sürümünü açılmış metin olarak koyun (§10) |
 | "Parola şu an sızmış parola listesine karşı denetlenemiyor" | Liste dosyası silindi ya da okunamıyor | Dosyayı ve izinlerini düzeltin; `check` |
 | Deneme bildirimi: "Gönderilemedi: SMTP 535" | SMTP kullanıcı adı ya da parolası yanlış | `smtp_password` dosyasını ve `ORC_SMTP_USERNAME`'i düzeltin, yeniden başlatın |

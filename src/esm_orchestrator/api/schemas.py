@@ -1,6 +1,7 @@
 """İstek gövdeleri. Bilinmeyen alan reddedilir; uzunluklar sınırlıdır (OWASP ASVS 5.1)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -45,6 +46,11 @@ class NotificationsReadIn(Strict):
 
 class NotificationPrefsIn(Strict):
     email_enabled: bool
+
+
+class ExportIn(Strict):
+    start: date | None = None          # talep ve denetim izi raporlarında, gün dahil
+    end: date | None = None
 
 
 class AppIn(Strict):

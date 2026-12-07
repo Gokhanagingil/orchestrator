@@ -1,6 +1,7 @@
 // Tarayıcı testi (Playwright): giriş, gezinme, bağlantı sihirbazı → talep, demo onaycıyla dört göz, katılım analizi,
 // klavye, mobilde yatay taşma, konsol/CSP hatası yok. Kullanım: BASE=… ADMIN_PW=… DEMO_PW=… node tests/ui/smoke.mjs
 import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -165,6 +166,17 @@ try {
   await page.getByText('Ayar değişti.').waitFor();
   await page.getByText('Kararınızı bekleyen talep yok.').waitFor();
   step('demo onaycı ayar değişikliğini onay kutusundan onayladı');
+  await page.goto(`${BASE}/#/denetim`);
+  await page.getByRole('heading', { name: 'Dışa aktar (CSV)' }).waitFor();
+  const [dl] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Talep ve onay geçmişi' }).click()]);
+  if (!/^esm-talepler-\d{4}-\d{2}-\d{2}\.csv$/.test(dl.suggestedFilename())) fail(`dosya adı: ${dl.suggestedFilename()}`);
+  const csvText = await readFile(await dl.path(), 'utf8');
+  if (!csvText.startsWith('\ufeff"Talep";"Tür";"Durum"')) fail('CSV başlığı beklenmedik (BOM, ; ayraç, tırnak)');
+  if (!csvText.includes(`"${code}";"Yeni bağlantı";"Onaylandı"`)) fail(`CSV ${code} satırını içermiyor`);
+  await page.getByText(/^esm-talepler-.* indirildi \(\d+ satır\)\.$/).waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/06-denetim-disa-aktar.png` });
+  step('denetim: talep ve onay geçmişi CSV olarak indirildi (BOM, ; ayraç, talep satırı)');
 
   // 3) Mobil: yatay taşma yok.
   const mctx = await browser.newContext({ viewport: { width: 375, height: 800 }, deviceScaleFactor: 1 });
@@ -177,7 +189,7 @@ try {
     await m.waitForTimeout(150);
     await noOverflow(m, hash);
   }
-  if (SHOTS) await m.screenshot({ path: `${SHOTS}/06-mobil-talep.png`, fullPage: true });
+  if (SHOTS) await m.screenshot({ path: `${SHOTS}/07-mobil-talep.png`, fullPage: true });
   step('mobil (375 px): yatay taşma yok');
   if (problems.length) fail(problems.join('\n'));
   console.log('TAMAM');

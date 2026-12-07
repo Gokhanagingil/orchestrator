@@ -18,7 +18,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Settings, load_breached, load_channels, load_signing_keys
 from ..security import passwords
-from ..security.ratelimit import SlidingWindow
 from ..services.errors import ServiceError
 from ..store.db import make_pool
 from . import agent_routes, insight_routes, notify_routes
@@ -107,7 +106,6 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
                   openapi_url="/api/openapi.json" if dev else None, lifespan=lifespan)
     app.state.settings = settings
     app.state.pool = pool
-    app.state.login_limiter = SlidingWindow(settings.login_attempts_per_ip, settings.login_window_seconds)
     app.state.signing_key, app.state.signing_next, app.state.signing_retired = load_signing_keys(settings)
     passwords.use_breached_list(load_breached(settings))
     app.state.channels = load_channels(settings)

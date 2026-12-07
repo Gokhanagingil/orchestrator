@@ -34,6 +34,7 @@ ACTION_LABELS = {
     "agent_token_requested": "Ajan yeni belirteç istedi", "agent_token_rotated": "Ajan belirteci yenilendi",
     "password_breached": "Parola sızmış listede çıktı", "notifications_read": "Bildirimler okundu",
     "notification_prefs_changed": "Bildirim tercihi değişti", "notify_test": "Deneme bildirimi",
+    "password_change_failed": "Parola değiştirme reddedildi", "audit_exported": "Kayıt dışa aktarıldı",
 }
 
 

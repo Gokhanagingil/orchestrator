@@ -1,7 +1,7 @@
 # Güvenlik ve tehdit modeli
 
 Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde güncellenir (CLAUDE.md). Son güncelleme:
-07.12.2026 (Adım 11: bildirim kanalları ve sızmış parola denetimi).
+07.12.2026 (Adım 12: paylaşımlı deneme sınırı ve denetim dışa aktarımı).
 
 ## Korunan varlıklar
 
@@ -16,12 +16,15 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Ajan belirteci | Ajan sunucusunda belirteç dosyası; yenilenmişi ajan durum dosyasında (0600); orkestratörde yalnız özet | Ele geçerse ajan adına iş çekilir ve sonuç yazılır; süreli ve kendiliğinden yenilenir (ADR-0012) |
 | SMTP parolası, webhook adresi ve imza sırrı | Sunucuda dosya (0600; `ORC_SMTP_PASSWORD_FILE`, `ORC_WEBHOOK_URL_FILE`, `ORC_WEBHOOK_SECRET_FILE`) | Ele geçerse kurum adına e-posta ya da kanala ileti gönderilir (oltalama); panelde ve API'de gösterilmez (ADR-0014) |
 | Kişilerin e-posta adresi | `orc.user_account.email` | Kişisel veri; denetim izine yazılmaz, giden kutusunda tutulmaz |
+| Dışa aktarılan raporlar (CSV) | Denetçinin bilgisayarı | Kişi adı, amaç ve bağlantı haritası taşır (iş verisi ve sır yok); kim aldığı denetim izinde (ADR-0017) |
 
 ## Tehditler ve önlemler (panel API'si)
 
 | Tehdit | Önlem | Test |
 | --- | --- | --- |
-| Parola deneme, kullanıcı adı keşfi | scrypt, hesap kilidi (5/15 dk), IP başına sınır, tek tip ileti, sahte doğrulama | `test_wrong_password_lockout_and_generic_message`, `test_rate_limit_per_ip` |
+| Parola deneme, kullanıcı adı keşfi | scrypt, hesap kilidi (5/15 dk), istemci ağı başına sınır (IPv6'da /64), tek tip ileti, sahte doğrulama | `test_wrong_password_lockout_and_generic_message`, `test_rate_limit_per_ip` |
+| Birden çok örnekte ya da yeniden başlatmada deneme sınırının katlanması | Sayaç PostgreSQL'de, anahtar başına tek satır, karar tek deyimde (satır kilidi); 429 + `Retry-After` (ADR-0016) | `test_login_limit_is_shared_between_instances`, `test_concurrent_hits_never_exceed_limit` |
+| Çalınmış oturumla şu anki parolanın denenip hesabın kalıcı ele geçirilmesi | Parola değiştirmede kullanıcı başına ortak sınır (kilit eşiği ve süresiyle); hatalı deneme denetim izinde | `test_password_change_attempts_are_limited_per_user` |
 | Oturum çalma, sabitleme | HttpOnly + Secure + `__Host-` + SameSite=Strict; girişte ve parola değişiminde yeni belirteç; boşta/toplam süre | `test_login_cookie_csrf_and_origin`, `test_admin_creates_user_who_must_change_password` |
 | CSRF | SameSite=Strict + türetilmiş başlık belirteci + Origin / Sec-Fetch-Site denetimi | `test_login_cookie_csrf_and_origin` |
 | XSS | CSP `script-src 'self'`; arayüz DOM'u yalnız `createElement`/`textContent` ile kurar; `innerHTML`, `eval`, satır içi betik/stil/olay özniteliği ve dış kaynak yok (statik denetim); sunucu verisi asla HTML olarak yorumlanmaz | `test_health_and_security_headers`, `test_ui_has_no_html_sinks_or_inline_code`, `test_browser_smoke` (konsol/CSP hatası yok) |
@@ -81,7 +84,9 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 ## Bilinen sınırlar (YOL_HARITASI'nda)
 
 - Kurumsal kimlik sağlayıcısı (OIDC) ve çok etkenli doğrulama henüz yok; yerel hesaplar.
-- Giriş hız sınırı süreç içi; birden çok örnekte paylaşımlı sınır gerekir.
+- ~~Giriş hız sınırı süreç içi~~ → ADR-0016 (PostgreSQL'de, bütün örneklerde ortak).
+- Hesap kilidi kilitleme saldırısına açıktır: kullanıcı adını bilen biri hesabı tekrar tekrar 15 dakika kilitleyebilir.
+  Asıl çözüm OIDC ve çok etkenli doğrulama; kilidi kaynak başına yapmak gevşetme olur (ADR-0016).
 - Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
   Güvenlik onayına bağlanması önerilir.
 - Ajan kimliği taşıyıcı belirteçtir: süreli ve kendiliğinden yenilenir (ADR-0012); mTLS seçeneği yol haritasında.
@@ -129,3 +134,14 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Bilinen sızmış parolayla hesap ele geçirme (parola püskürtme) | Kurum listesinde ikili arama; yeni parolada ret, girişte zorunlu değişim; liste okunamazsa yeni parola kabul edilmez | `test_policy_uses_list_and_fails_closed`, `test_breached_password_at_login_and_change` |
 | Yanlış liste dosyasıyla denetimin sessizce kapanması | Açılışta biçim ve sıra denetimi; bozuk liste sunucuyu açtırmaz; liste yoksa `check` uyarır | `test_bad_lists_are_rejected`, `test_settings_load_breached` |
 | Parola özetinin dışarı gönderilmesi | Dış servis yok; özet yalnız bellekte; günlük ve denetim izinde yok | kod incelemesi; `test_audit_never_stores_passwords` |
+
+## Tehditler ve önlemler (paylaşımlı deneme sınırı ve dışa aktarma, ADR-0016–0017)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Dışa aktarılan CSV'de formül enjeksiyonu (gerekçe, amaç, uygulama adı kullanıcı metnidir; `=HYPERLINK(…)` denetçinin bilgisayarında çalışır) | `=`, `+`, `-`, `@`, sekme, satır başıyla (baştaki boşluktan sonra da) başlayan hücreye kesme işareti; her hücre tırnaklı | `test_cells_are_escaped_against_formula_injection`, `test_exports_end_to_end` |
+| Yetkisiz kişinin kişisel veri haritasını ya da denetim izini toplu alması | Yalnız yönetici, denetçi, güvenlik onaylayıcısı; `POST` + CSRF + köken; her dışa aktarma denetim izinde (rapor, satır, aralık) | `test_exports_end_to_end` |
+| Raporla sırrın ya da iş verisinin dışarı çıkması | Rapor yalnız orkestratör kaydından; plan, SQL, doğrulayıcı, parola özeti girmez; dosyalarda aranır | `test_exports_end_to_end` |
+| Büyük raporla bellek ya da veritabanı yorma | Rapor başına 50.000 satır; aşılırsa işaretlenir; tarih aralığı | kod incelemesi |
+| Dosyanın tarayıcı önbelleğinde kalması | `Cache-Control: no-store`; dosya bellekte oluşturulup indirilir | `test_exports_end_to_end` |
+

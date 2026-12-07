@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -29,6 +29,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   yenilenir (ADR-0013).
 - Bildirimler türetilir, yalnız başlık ve panel bağlantısı taşır; giden kutusu, e-posta, Teams/genel webhook (ADR-0014).
 - Sızmış parola denetimi kurumun sıralı SHA-1 listesinde, dışarıya istek göndermeden (ADR-0015).
+- Deneme sınırı PostgreSQL'de, bütün örneklerde ortak; parola değiştirme de sınırlı (ADR-0016).
+- Denetim dışa aktarımı: KVKK kişisel veri envanteri, talep geçmişi, denetim izi; CSV, formül kaçışlı (ADR-0017).
 
 ## Yapılanlar
 
@@ -200,10 +202,38 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     KURULUM.md §10 (yeni bölüm), ağ tablosu ve sorun giderme satırları. Kanal adresleri örnektir; gerçek adres yazılmadı.
   - Testler: 243 (sızmış parola 9, kanallar 13 — gerçek yerel HTTPS ve SMTP sunucusuyla —, bildirim akışı 9;
     tarayıcı testinde demo onaycı bildirimi görüp talebi açıyor). Güvenlik taramaları temiz.
+- **Adım 12 (07.12.2026): paylaşımlı deneme sınırı, denetim dışa aktarımı, CI bakımı.**
+  - Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1).
+    - Giriş sınırı süreç belleğinden PostgreSQL'e taşındı: anahtar başına tek satırlık kova (GCRA), karar tek SQL
+      deyiminde; iki örnek aynı hakkı iki kez kullanamaz, yeniden başlatmada sıfırlanmaz. 429 + `Retry-After`.
+    - Anahtar istemci ağı: IPv4 adresi, IPv6'da /64. `ORC_LOGIN_ATTEMPTS_PER_IP` ve `ORC_LOGIN_WINDOW_SECONDS` artık
+      ortam değişkeniyle ayarlanır.
+    - Yeni: parola değiştirmede "şu anki parola" denemesi kullanıcı başına sınırlı (çalınmış oturumla hesabı kalıcı
+      ele geçirmeye karşı); hatalı deneme denetim izinde.
+    - Hakkı dolmuş satırları arka plan işçisi siler.
+    - **İtiraz (planı değiştirdim):** plandaki "kullanıcı + adres" anahtarını eklemedim. Hesap kilidi aynı eşikle bu işi
+      zaten görüyor, veritabanında ve örnekler arasında ortak. Kilitleme saldırısı (hesabı tekrar tekrar kilitlemek)
+      bilinen sınır olarak yazıldı; asıl çözüm OIDC ve çok etkenli doğrulama.
+  - Denetim dışa aktarımı (ADR-0017). **Denetim izi → Dışa aktar (CSV)**:
+    - Kişisel veri envanteri: bugün açık bağlantılarda kim, hangi kişisel sütunu, hangi amaçla, kimin onayıyla (sıfat,
+      demo işareti), ne zamandan beri okuyor. Abonelikten sonra kısıtlıya alınan sütun işaretli.
+    - Talep ve onay geçmişi; denetim izi (özet zinciriyle). Tarih aralığı isteğe bağlı; rapor başına 50.000 satır.
+    - Yetki: yönetici, denetçi, güvenlik onaylayıcısı. `POST` + CSRF; her dışa aktarma denetim izinde.
+    - CSV: UTF-8 BOM, `;` ayraç, her hücre tırnaklı (Türkçe Excel'de doğrudan açılır). Formül enjeksiyonuna karşı
+      `=`, `+`, `-`, `@`, sekme, satır başıyla başlayan hücre kaçışlanır. Sır ve iş verisi yok (testte aranıyor).
+  - CI bakımı:
+    - `actions/checkout` v7.0.1 ve `actions/setup-python` v7.1.0 (Node 24) commit özetiyle sabitlendi; Node 20 uyarısı
+      gider. Özetler `git ls-remote` ile alındı, `action.yml`'de `node24` doğrulandı.
+    - checkout'ta `persist-credentials: false`: git kimliği diskte kalmaz.
+    - Bütün eylemlerin özetle sabit olduğunu bir test denetliyor.
+  - Testler: 251 (deneme sınırı 4 — iki ayrı uygulama örneği ve iki havuzdan eşzamanlı 40 deneme —, dışa aktarma 3,
+    iş akışı 1; tarayıcı testinde talep geçmişi CSV olarak indirilip içeriği denetleniyor). Güvenlik taramaları temiz.
 
 ## Bilinen eksikler
 
 - Ajan kimliği taşıyıcı belirteçtir (süreli, kendiliğinden yenilenir); mTLS yol haritasında.
+- Hesap kilidi kilitleme saldırısına açıktır (kullanıcı adını bilen biri hesabı tekrar tekrar 15 dk kilitleyebilir);
+  OIDC ve çok etkenli doğrulamayla kapanır (ADR-0016).
 - Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk). Bildirimler en geç bir işçi turunda (30 sn) çıkar; e-posta ve
   Teams kanalları gerçek kurum sunucularıyla denenmedi (yerel HTTPS ve SMTP test sunucularıyla denendi).
 - Sızmış parola denetimi kurum listeyi koyduğunda çalışır; liste indirme ve güncelleme kurumun işidir.
@@ -219,8 +249,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
-3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve SBOM, paylaşımlı giriş
-   sınırı.
+3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve SBOM, sözleşme sürüm
+   geçiş yardımcısı.
 
 ## Proje sahibinden beklenenler
 

@@ -143,3 +143,17 @@ def test_db_transport_note(url, warn):
     note = cli._db_transport_note(url)
     assert bool(note) is warn
     assert note is None or "x@" not in note                     # adres (parola) iletiye girmez
+
+
+def test_workflow_actions_are_pinned_and_do_not_persist_credentials():
+    """GitHub eylemleri tam commit özetiyle sabit (CLAUDE.md); checkout git kimliğini diskte bırakmaz."""
+    for wf_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = wf_path.read_text(encoding="utf-8")
+        uses = re.findall(r"^\s*-?\s*uses:\s*(\S+)", text, re.M)
+        assert uses, wf_path
+        bad = [u for u in uses if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", u)]
+        assert not bad, f"{wf_path.name}: özetle sabitlenmemiş eylem {bad}"
+        for job in yaml.safe_load(text)["jobs"].values():
+            for st in job.get("steps", []):
+                if str(st.get("uses", "")).startswith("actions/checkout@"):
+                    assert (st.get("with") or {}).get("persist-credentials") is False, wf_path.name
