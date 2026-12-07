@@ -180,6 +180,40 @@ def _content(contract: Contract, snap_share: dict[str, Any], overrides: dict[tup
     return {"objects": objects}
 
 
+def _classes(content: dict[str, Any]) -> dict[tuple[str, str], str]:
+    return {(o["name"], c["name"]): c.get("classification", "internal") for o in content.get("objects") or []
+            for c in o.get("columns") or []}
+
+
+def _predecessor_classes(conn: Any, instance_id: int, contract: Any) -> dict[tuple[str, str], str]:
+    """Yeni sürüm şemasının tabanı: aynı adlı paylaşımın bir önceki sürümündeki sınıflar (ADR-0018, ADR-0022)."""
+    base = names.share_base(contract.schema)
+    prior = [r for r in conn.execute("SELECT schema_name, version, content FROM orc.contract WHERE instance_id = %s "
+                                     "AND version < %s", (instance_id, contract.version)).fetchall()
+             if names.share_base(r["schema_name"]) == base]
+    return _classes(max(prior, key=lambda r: r["version"])["content"]) if prior else {}
+
+
+def _hold(conn: Any, contract_id: int, inst: dict[str, Any], content: dict[str, Any],
+          held: list[tuple[str, str, str, str]]) -> int:
+    """Tutulan düşüşleri öneriye çevirir ve içerikte işaretler (sınıfın kaynağı: "korunuyor")."""
+    from . import classes  # döngüsel içe aktarmayı önler
+    sources = {(o["name"], c["name"]): c["class_source"] for o in content["objects"] for c in o["columns"]}
+    state = classes.note_catalog(conn, contract_id, inst["app"], inst["env"], held, sources)
+    if not held:
+        return 0
+    marks = {(o, c): (new, state.get((o, c), "pending")) for o, c, _, new in held}
+    for o in content["objects"]:
+        for c in o["columns"]:
+            mark = marks.get((o["name"], c["name"]))
+            if mark:
+                c["class_source"] = "held"
+                verdict = "güvenlik onayı bekliyor" if mark[1] == "pending" else "güvenlik onaylayıcısınca reddedildi"
+                c["class_reason"] = f"kaynak {classify.LABELS[mark[0]]} bildiriyor; düşürme {verdict}"
+    conn.execute("UPDATE orc.contract SET content = %s WHERE id = %s", (json.dumps(content, ensure_ascii=False), contract_id))
+    return len(held)
+
+
 def _overrides(conn: Any, instance_id: int) -> dict[tuple[str, str, str], str]:
     return {(r["schema_name"], r["object_name"], r["column_name"]): r["classification"]
             for r in conn.execute("SELECT * FROM orc.column_class WHERE instance_id = %s", (instance_id,))}
@@ -212,18 +246,24 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
     overrides = _overrides(conn, instance_id)
     contracts = core_catalog.contracts_from_snapshot(inst["app"], inst["env"], snap, overrides)
     by_schema = {s["schema"]: s for s in shares}
-    summary: dict[str, Any] = {"new": [], "changed": {}, "retired": []}
+    summary: dict[str, Any] = {"new": [], "changed": {}, "retired": [], "held": 0}
     seen = set()
     for contract in contracts:
         seen.add(contract.schema)
-        content = _content(contract, by_schema[contract.schema], overrides)
         existing = conn.execute("SELECT * FROM orc.contract WHERE instance_id = %s AND schema_name = %s FOR UPDATE",
                                 (instance_id, contract.schema)).fetchone()
+        # Sınıf mandalı (ADR-0022): kişisel/kısıtlı sınıftan düşüş bekler; yeni sürümde önceki sürümün sınıfı tabandır.
+        floor = _classes(existing["content"]) if existing else _predecessor_classes(conn, instance_id, contract)
+        contract, held = core_catalog.hold_downgrades(contract, floor)
+        content = _content(contract, by_schema[contract.schema], overrides)
         if existing is None:
-            conn.execute("INSERT INTO orc.contract (instance_id, schema_name, version, content) VALUES (%s, %s, %s, %s)",
-                         (instance_id, contract.schema, contract.version, json.dumps(content, ensure_ascii=False)))
+            new_id = conn.execute("INSERT INTO orc.contract (instance_id, schema_name, version, content) VALUES "
+                                  "(%s, %s, %s, %s) RETURNING id", (instance_id, contract.schema, contract.version,
+                                                                    json.dumps(content, ensure_ascii=False))).fetchone()["id"]
             summary["new"].append(contract.schema)
+            summary["held"] += _hold(conn, new_id, inst, content, held)
             continue
+        summary["held"] += _hold(conn, existing["id"], inst, content, held)
         old = contract_model({**existing, "app": inst["app"], "env": inst["env"]})
         changes = core_catalog.diff(old, contract)
         for ch in changes:
@@ -291,19 +331,31 @@ def _ingest_health(conn: Any, by: str, inst: dict[str, Any], items: Any) -> int:
 
 
 def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column: str, classification: str,
-                       note: str = "") -> None:
-    """Üretici sahibi (ya da güvenlik onaylayıcısı) sütun sınıfını belirler; sözleşme içeriği hemen güncellenir."""
+                       note: str = "") -> dict[str, Any]:
+    """Üretici sahibi (ya da güvenlik onaylayıcısı) sütun sınıfını belirler. Sıkılaştırma hemen uygulanır; kişisel ya da
+    kısıtlı sınıftan düşürme öneri olur ve güvenlik onaylayıcısının (önerenin değil) kararını bekler (ADR-0022)."""
+    from . import classes  # döngüsel içe aktarmayı önler
     row = get_contract(conn, contract_id)
     if not (row["app"] in who.owns or "security_approver" in who.roles):
         raise forbidden("Veri sınıfını üretici uygulamanın sahibi ya da güvenlik onaylayıcısı belirler.")
     if classification not in classify.ORDER:
         raise invalid("Veri sınıfı public, internal, personal ya da restricted olmalı.")
+    conn.execute("SELECT 1 FROM orc.contract WHERE id = %s FOR UPDATE", (contract_id,))
     content = row["content"]
     target = next((c for o in content.get("objects", []) if o["name"] == obj for c in o["columns"] if c["name"] == column),
                   None)
     if target is None:
         raise not_found("Sütun")
     old = target["classification"]
+    if old == classification:
+        raise invalid("Sütun zaten bu sınıfta.")
+    if classify.needs_approval(old, classification):
+        note = (note or "").strip()
+        if len(note) < 10:
+            raise invalid("Düşürme gerekçesi yazın (en az 10 karakter): neden bu sütun artık daha düşük sınıfta?")
+        change = classes.propose(conn, contract_id=contract_id, obj=obj, column=column, old=old, new=classification,
+                                 source="owner", by=who.username, note=note)
+        return {"status": "pending", "change": classes.view(change, who) if change else None}
     conn.execute("INSERT INTO orc.column_class (instance_id, schema_name, object_name, column_name, classification, note, "
                  "set_by) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (instance_id, schema_name, object_name, "
                  "column_name) DO UPDATE SET classification = EXCLUDED.classification, note = EXCLUDED.note, "
@@ -316,3 +368,5 @@ def set_classification(conn: Any, who: Actor, contract_id: int, obj: str, column
                  f"{row['schema_name']}.{obj}.{column}: {classify.LABELS[old]} → {classify.LABELS[classification]}"
                  + (" (sınıf düşürüldü)" if lowered else ""),
                  {"old": old, "new": classification, "note": note[:500], "lowered": lowered})
+    classes.supersede(conn, contract_id, obj, column, who.username)
+    return {"status": "applied"}

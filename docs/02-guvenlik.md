@@ -87,8 +87,9 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 - ~~Giriş hız sınırı süreç içi~~ → ADR-0016 (PostgreSQL'de, bütün örneklerde ortak).
 - Hesap kilidi kilitleme saldırısına açıktır: kullanıcı adını bilen biri hesabı tekrar tekrar 15 dakika kilitleyebilir.
   Asıl çözüm OIDC ve çok etkenli doğrulama; kilidi kaynak başına yapmak gevşetme olur (ADR-0016).
-- Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
-  Güvenlik onayına bağlanması önerilir.
+- ~~Veri sınıfını düşürmek üretici sahibinin tek kararıdır~~ → ADR-0022: kişisel ya da kısıtlı sınıftan her düşüş
+  (panel, üreticinin beyanı, tahmin, yeni sürüm) güvenlik onayı bekler. Kalan sınır: sütun kaldırılıp yeniden eklenirse
+  yeni sütun sayılır (kaldırma kırıcıdır, denetim izinde görünür).
 - Ajan kimliği taşıyıcı belirteçtir: süreli ve kendiliğinden yenilenir (ADR-0012). İstemci sertifikası (mTLS,
   ADR-0021) isteğe bağlı ikinci etkendir; ajan sunucusu ele geçerse korumaz (anahtar aynı sunucuda). Belirteci çalan
   saldırgan, ajan yenilemeden önce yenileme isterse gerçek ajanı dışarıda bırakabilir; bu durum 401,
@@ -181,3 +182,14 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Ret sırasında kaydın kaybolması (istek geri alınır) | Ret ayrı bağlantıyla yazılır ve `agent_certificate_rejected` denetim kaydı düşer; aynı durum her istekte yazılmaz | `test_agent_auth_binds_certificate_and_records_it` |
 | Sertifikanın fark edilmeden dolması | `agent_cert` önerisi (30 gün uyarı, 7 gün kritik), `esm-agent check` ve ajan günlüğünde uyarı | `test_certificate_expiry_suggestion`, `test_agent_reports_certificate_in_capabilities` |
 
+## Tehditler ve önlemler (veri sınıfı düşürme, ADR-0022)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Üretici sahibi kişisel sütunu "iç" yapıp güvenlik onayı ve amaç kuralını atlar | Kişisel/kısıtlı sınıftan düşüş öneri olur; karar verilene kadar eski sınıf geçerli; gerekçe zorunlu | `test_owner_downgrade_waits_for_security_approval` |
+| Öneren kendi önerisini onaylar | Uygulamada ve veritabanında kısıt (`class_change_four_eyes`); yalnız `security_approver` karar verir | aynı test (403 ve CheckViolation) |
+| Panel yerine paylaşım şemasında beyanı düşürmek (E-F6) ya da açıklamayı değiştirip tahmini düşürmek | Katalog alımında mandal: düşüş uygulanmaz, katalog önerisi açılır; kaynak geri dönerse eskir | `test_producer_declaration_downgrade_is_held`, `test_guess_downgrade_from_description_is_held` |
+| Yeni sürüm şemasıyla (`share_v2`) sınıfı sıfırlamak | Önceki sürümün sınıfı taban | `test_new_version_inherits_previous_class` |
+| Reddedilen düşüşü katalogla tekrar tekrar önermek (onaylayıcıyı yorma) | Aynı (eski, yeni, kaynak) reddedildiyse yeniden açılmaz | `test_producer_declaration_downgrade_is_held` |
+| Eski bir öneriyi sınıf değiştikten sonra onaylatıp sıkılaştırmayı geri almak | Onayda sınıf öneridekiyle aynı değilse "eskidi"; doğrudan sıkılaştırma bekleyeni hemen eskitir | `test_withdraw_and_stale_on_decision`, `test_tightening_is_immediate_and_supersedes_pending` |
+| Bildirimden kişisel veri sütun adının sızması | Bildirim başlığı yalnız uygulama ve ortam taşır | `test_owner_downgrade_waits_for_security_approval` |

@@ -15,6 +15,18 @@ from .text import fold
 
 LABELS = {"public": "Genel", "internal": "İç", "personal": "Kişisel veri", "restricted": "Kısıtlı"}
 ORDER = ("public", "internal", "personal", "restricted")
+#: Bu sınıflardan düşürme güvenlik onayı ister (ADR-0022): kişisel veri onay ve amaç ister, kısıtlı aboneliğe giremez.
+#: Genel ile iç arasında kural farkı yoktur; iç → genel hemen uygulanır.
+SENSITIVE = frozenset({"personal", "restricted"})
+
+
+def lowers(old: str, new: str) -> bool:
+    return ORDER.index(new) < ORDER.index(old)
+
+
+def needs_approval(old: str, new: str) -> bool:
+    """Kişisel ya da kısıtlı sınıftan aşağı her değişiklik (hangi kaynaktan gelirse gelsin) dört gözlüdür."""
+    return old in SENSITIVE and lowers(old, new)
 
 _RESTRICTED = [
     ("password|parola|sifre|secret|token|apikey|api_key|private_key|privatekey|credential|passwd|hash|salt",
@@ -31,7 +43,9 @@ _PERSONAL = [
 ]
 _PERSON_FIELD = "owner|owned_by|managed_by|assigned_to|caller|requested_for|opened_by|user|employee|person|kisi|calisan|manager"
 _PERSON_ATTR = "name|ad|adi|entra|object_id|oid|upn|username|kullanici"
-_PERSON_REF = "owned_by|managed_by|assigned_to|caller_id|caller|requested_for|opened_by|closed_by|resolved_by"
+# Tek başına kişiyi gösteren adlar (GRC'de "owner", "approver": risk, kontrol ve istisna sahibi kişidir).
+_PERSON_REF = ("owned_by|managed_by|assigned_to|caller_id|caller|requested_for|opened_by|closed_by|resolved_by|"
+               "owner|approver|approved_by")
 
 
 @dataclass(frozen=True)

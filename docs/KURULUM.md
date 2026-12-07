@@ -756,6 +756,8 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Ajan: "400" ya da "orkestratöre ulaşılamadı: SSLError" ajan dinleyicisinde | Sertifika ajan CA'sından değil, süresi dolmuş ya da CRL'de; anahtar sertifikayla eşleşmiyor | `esm-agent check`; nginx hata günlüğünde `client SSL certificate verify error` satırına bakın |
 | `check`: "Sertifika sunuluyor ama orkestratöre ulaşmıyor" | Ajan sertifika istemeyen dinleyiciye bağlanıyor ya da vekil `X-ESM-Client-*` başlıklarını yazmıyor | Ajan dinleyicisinin adresini ve §6'daki nginx satırlarını denetleyin; `ORC_TRUSTED_PROXY` vekilin adresi olmalı |
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
+| Sözleşmede sütunun kaynağı "önceki sınıf korunuyor"; üretici daha düşük sınıf bildiriyor | Kişisel ya da kısıtlı sınıftan düşüş güvenlik onayı bekliyor ya da reddedildi (ADR-0022) | **Onay kutusu → Veri sınıfı düşürmeleri** (güvenlik onaylayıcısı); reddedildiyse beyanı üretici sahibiyle konuşun. Onaylanana kadar eski sınıf geçerlidir |
+| Veri sınıfını düşürünce "onaya gönderildi" çıkıyor, sınıf değişmiyor | Kişisel ya da kısıtlı sınıftan düşürme dört gözlüdür | Öneren dışında bir güvenlik onaylayıcısı karar verir; öneren geri çekebilir |
 
 ---
 

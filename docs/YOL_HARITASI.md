@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 15). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 16). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -24,12 +24,13 @@ sahibine yazılır.
 | Sızmış parola denetimi (ADR-0015, ASVS 2.1.7) | Tamam (liste konunca) | Birim + API testleri | Listeyi kurum koyar |
 | Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1) | Tamam | İki uygulama örneği ve eşzamanlı deneme testleri | Kilitleme saldırısı: OIDC ile kapanır |
 | KVKK envanteri ve denetim dışa aktarımı (ADR-0017) | Tamam | API + tarayıcıda indirme testi | — |
+| Veri sınıfı düşürmenin dört gözü, sınıf mandalı (ADR-0022) | Tamam | Birim, PostgreSQL (panel, üretici beyanı, tahmin, yeni sürüm), tarayıcı | Sınıfın kaynağı Evren'de E-F6, GRC'de G-F9 |
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
 | Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi, geçiş ekranında son okuma (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
 | SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
-| **Öteki uygulamalardaki düzenlemeler** | **0 / 20 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
+| **Öteki uygulamalardaki düzenlemeler** | **0 / 21 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
 
 Özet: orkestratör tarafı test ortamında pilota hazır. Canlıya geçişi Evren ve GRC tarafındaki düzenlemeler belirliyor;
 bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
@@ -73,6 +74,13 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 16, 07.12.2026):
+
+- veri sınıfı düşürmenin dört gözü: kişisel ya da kısıtlı sınıftan her düşüş (panel, üreticinin beyanı, tahmin, yeni
+  sürüm şeması) öneri olarak bekler, eski sınıf geçerli kalır; güvenlik onaylayıcısı (öneren değil) karar verir;
+  onay kutusu, bildirim, denetim izi, KVKK envanterinde bekleyen düşürme (ADR-0022),
+- GRC paylaşımının kişi sütunları (`owner`, `approver`) tahminde artık kişisel; beyan önerisi G-F9.
 
 Bitti (Adım 15, 07.12.2026):
 
@@ -119,7 +127,8 @@ Bitti (Adım 10, 06–07.12.2026):
    ITSM'in değişiklik danışma kurulundan da gelebilir. *Onay sürecinin sahibi ITSM; orkestratör kaydı açar ve sonucu
    okur.*
 2. ~~Ajan kimliği için mTLS seçeneği~~ → Adım 15, ADR-0021. Kalan: kurum PKI'siyle gerçek ortamda deneme.
-3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
+3. **Veri sınıfı kaynağında** (E-F6, G-F9). *Üretici uygulamaların işi.* Orkestratör tarafı Adım 16'da bitti:
+   düşürme güvenlik onayına bağlı (ADR-0022); beyan gelince ek iş gerekmez.
 4. **Tedarik zinciri (proje sahibinin kararıyla):** imaj imzası (cosign; kurum anahtarı mı, Sigstore mu), kayıt defteri,
    SBOM'un imaja bağlanması, imaj düzeyinde SBOM ve açık taraması (ADR-0019), sürüm notları.
 5. **Bakım: test istemcisinin `httpx2`'ye geçişi (ertelendi, 07.12.2026).** Starlette `httpx` ile test istemcisini
@@ -193,6 +202,10 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
     sunucu dışına sızmasına karşı ikinci etken ve ajan uçlarının dışarıya kapanmasıdır; ajan sunucusu ele geçerse
     korumaz. Açarsam önce "eşleşmeli", bütün ajanlar "Eşleşiyor" olunca "zorunlu", sonra nginx'te
     `ssl_verify_client on`. Sertifika ömrünü PKI'nin standardında bırakır, yenilemeyi kurumun otomasyonuna bağlardım.
+20. **Sınıf düşürmeyi güvenlik onaylayıcısının haftalık rutinine koyardım** ve ret gerekçesini üretici sahibiyle
+    konuşurdum (ADR-0022). Evren E-F6'yı yayımladığında ilk katalogda çok sayıda öneri açılabilir: beyan tahminden
+    düşükse her sütun ayrı öneridir. Bunu toplu onaylamaz, önce Evren sahibiyle sütun listesini gözden geçirirdim;
+    kişisel sütunu "iç" beyan etmek KVKK envanterinden düşürmek demektir.
 
 ## 5. Bilinen sınırlar
 
@@ -201,6 +214,8 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 - Bildirim tercihi kanal bazındadır (e-posta açık/kapalı), tür bazında değildir. Sorunlu (çalışmayan değil) bağlantı
   uyarısı bildirim üretmez; panelde öneri olarak kalır.
 - Veri sınıfı tahmini kurallıdır ve tutucudur (ör. `phone_model` kişisel sayılır); düzeltmeyi üretici sahibi yapar.
+  Kişisel ya da kısıtlı sınıftan düşürme güvenlik onayı bekler (ADR-0022). Sütun kaldırılıp yeniden eklenirse yeni
+  sütun sayılır ve tabanı yoktur; sahip kararı üreticinin sonraki daha sıkı beyanını gölgeler (sahip yükseltir).
 - Üreticinin satır kapsamı (Evren sınıf ve müşteri kapsamı) Evren'in kendi aracıyla denetlenir; orkestratör Evren'in
   kaydını görmez.
 - Sertifikalı FDW eşlemesi tüketicide süper kullanıcı ister (PostgreSQL 16; ADR-0003). Öntanımlı yol SCRAM

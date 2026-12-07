@@ -6,7 +6,9 @@ import {
 import { notifySection } from './views-c.js';
 
 const CLASS_HELP = { public: 'Genel', internal: 'İç kullanım', personal: 'Kişisel veri (KVKK): güvenlik onayı ve amaç gerekir', restricted: 'Kısıtlı: paylaşılamaz' };
-const SOURCE = { owner: 'üretici sahibinin kararı', producer: 'üreticinin beyanı', guess: 'orkestratörün tahmini' };
+const SOURCE = { owner: 'üretici sahibinin kararı', producer: 'üreticinin beyanı', guess: 'orkestratörün tahmini', held: 'önceki sınıf korunuyor' };
+const ORDER = Object.keys(CLASS_HELP);
+const SENSITIVE = ['personal', 'restricted'];
 const day = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('.') : '—');
 const NOTICE = { critical: 'bad', warning: 'warn', info: 'info' };
 function deadlineText(dl) {
@@ -55,6 +57,12 @@ export async function contractDetail(main, route) {
     } catch (err) { toast(err.message, true); }
   };
   const canClassify = c.can_classify;
+  const reload = () => contractDetail(main, route);
+  const pendingClass = Object.fromEntries((c.class_changes || []).map((ch) => [`${ch.object}.${ch.column}`, ch]));
+  const classCell = (o, col) => {
+    const info = h('div', {}, pendingClass[`${o.name}.${col.name}`] ? classChangeLine(pendingClass[`${o.name}.${col.name}`], reload) : null);
+    return h('div', {}, canClassify ? classSelect(id, o.name, col, info, reload) : badge(col.classification), h('div', { class: 'small muted' }, SOURCE[col.class_source] || ''), info);
+  };
   mount(main, h('p', { class: 'small' }, link('#/katalog', '← Katalog')),
     h('h1', {}, `${c.app} · ${c.schema}`), h('p', { class: 'lead' }, `${c.env} ortamı · sürüm ${c.version} · ${c.objects} görünüm, ${c.columns} sütun · son görülme ${ago(c.last_seen_at)}`),
     mig.successor ? null : h('div', { class: 'row' }, h('a', { class: 'btn primary', href: `#/yeni?producer=${c.app}&env=${c.env}&schema=${c.schema}` }, 'Bu veriye bağlantı iste')),
@@ -62,7 +70,7 @@ export async function contractDetail(main, route) {
     c.content.objects.map((o) => section(`${o.name}${o.description ? ` — ${o.description}` : ''}`, table([
       { label: 'Sütun', render: (col) => h('div', {}, h('strong', {}, col.name), col.description ? h('div', { class: 'small muted' }, col.description) : null) },
       { label: 'Tip', key: 'type' },
-      { label: 'Veri sınıfı', render: (col) => h('div', {}, canClassify ? classSelect(id, o.name, col) : badge(col.classification), h('div', { class: 'small muted' }, SOURCE[col.class_source] || '')) },
+      { label: 'Veri sınıfı', render: (col) => classCell(o, col) },
       { label: 'Kullanan', render: (col) => { const u = (usage[o.name] || {})[col.name] || []; return u.length ? u.map((x) => x.consumer_name).join(', ') : h('span', { class: 'muted' }, '—'); } },
       { label: '', render: (col) => h('button', { type: 'button', class: 'link', onclick: () => showImpact(o.name, col.name) }, 'Kaldırırsam?') },
     ], o.columns), h('button', { type: 'button', class: 'link', onclick: () => showImpact(o.name) }, `${o.name} görünümünü kaldırırsam ne olur?`))),
@@ -129,14 +137,69 @@ function migrationSection(m, isOwner, reload) {
     form);
 }
 
-function classSelect(id, obj, col) {
-  const sel = h('select', { 'aria-label': `${obj}.${col.name} veri sınıfı` }, Object.entries(CLASS_HELP).map(([k, l]) => h('option', { value: k, selected: col.classification === k, title: l }, badge(k).textContent)));
+// Sınıf düşürmenin dört gözü (ADR-0022): kişisel/kısıtlı sınıftan aşağı her değişiklik güvenlik onayına gider; karar
+// verilene kadar eski (sıkı) sınıf geçerlidir. Sıkılaştırma ve iç → genel hemen uygulanır.
+function classSelect(id, obj, col, info, reload) {
+  const label = (k) => badge(k).textContent;
+  const sel = h('select', { 'aria-label': `${obj}.${col.name} veri sınıfı` }, Object.entries(CLASS_HELP).map(([k, l]) => h('option', { value: k, selected: col.classification === k, title: l }, label(k))));
   sel.addEventListener('change', async () => {
-    const note = sel.value === 'restricted' || ['personal', 'restricted'].includes(col.classification) ? await confirmDialog({ title: 'Veri sınıfı değişikliği', body: `${obj}.${col.name}: ${CLASS_HELP[sel.value]}. Denetim izine yazılır.`, confirm: 'Kaydet', input: { label: 'Not (isteğe bağlı)' } }) : '';
+    const lowering = SENSITIVE.includes(col.classification) && ORDER.indexOf(sel.value) < ORDER.indexOf(col.classification);
+    let note = '';
+    if (lowering) {
+      note = await confirmDialog({ title: 'Veri sınıfını düşür', body: `${obj}.${col.name}: ${label(col.classification)} → ${label(sel.value)}. Düşürme güvenlik onaylayıcısına gider; onaylanana kadar eski sınıf geçerlidir.`,
+        confirm: 'Onaya gönder', input: { label: 'Gerekçe', required: true, min: 10, minMessage: 'Neden artık daha düşük sınıfta olduğunu yazın (en az 10 karakter).', help: 'Güvenlik onaylayıcısı görür; denetim izine yazılır.' } });
+    } else if (sel.value === 'restricted' || SENSITIVE.includes(col.classification)) {
+      note = await confirmDialog({ title: 'Veri sınıfı değişikliği', body: `${obj}.${col.name}: ${CLASS_HELP[sel.value]}. Denetim izine yazılır.`, confirm: 'Kaydet', input: { label: 'Not (isteğe bağlı)' } });
+    }
     if (note === null) { sel.value = col.classification; return; }
-    try { await api('PUT', `/api/contracts/${id}/columns/${obj}/${col.name}/classification`, { classification: sel.value, note }); col.classification = sel.value; toast('Veri sınıfı kaydedildi.'); } catch (err) { sel.value = col.classification; toast(err.message, true); }
+    try {
+      const r = await api('PUT', `/api/contracts/${id}/columns/${obj}/${col.name}/classification`, { classification: sel.value, note });
+      if (r.status === 'pending') {
+        sel.value = col.classification;
+        toast('Düşürme güvenlik onayına gönderildi; onaylanana kadar eski sınıf geçerli.');
+        if (r.change) mount(info, classChangeLine(r.change, reload)); else reload();
+      } else { col.classification = sel.value; toast('Veri sınıfı kaydedildi.'); mount(info); }
+    } catch (err) { sel.value = col.classification; toast(err.message, true); }
   });
   return sel;
+}
+
+function proposer(ch) { return ch.proposed_by.startsWith('katalog:') ? `Katalog (${ch.source_label})` : ch.proposed_by; }
+
+function classChangeLine(ch, reload) {
+  const withdraw = async () => {
+    if (!(await confirmDialog({ title: 'Düşürme önerisini geri çek', body: 'Öneri karar beklemekten çıkar; sütun eski sınıfta kalır.', confirm: 'Geri çek' }))) return;
+    try { await api('POST', `/api/class-changes/${ch.id}/withdraw`); toast('Öneri geri çekildi.'); reload(); } catch (err) { toast(err.message, true); }
+  };
+  if (ch.status === 'rejected') {
+    return h('div', { class: 'small muted' }, `→ ${ch.new_label} düşürmesi reddedildi (${ch.decided_by}${ch.decision_note ? `: ${ch.decision_note}` : ''}).`);
+  }
+  return h('div', { class: 'small' }, badge('warning', 'Onay bekliyor'), ` → ${ch.new_label} düşürmesi (${proposer(ch)}). Onaylanana kadar eski sınıf geçerli. `,
+    ch.can_decide ? link('#/onay', 'Karar ver') : null,
+    ch.can_withdraw ? h('button', { type: 'button', class: 'link', onclick: withdraw }, 'Geri çek') : null);
+}
+
+function classChange(ch, reload) {
+  const where = `${ch.schema}.${ch.object}.${ch.column}`;
+  const decide = async (verdict) => {
+    const note = await confirmDialog({ title: verdict === 'approve' ? 'Sınıf düşürmesini onayla' : 'Sınıf düşürmesini reddet',
+      body: verdict === 'approve' ? `${where} hemen ${ch.new_label} olur. Bu sütunu okuyan bağlantılar ve yeni talepler yeni sınıfla değerlendirilir. Karar denetim izine düşer.` : 'Eski sınıf korunur; öneren gerekçenizi görür.',
+      confirm: verdict === 'approve' ? 'Onayla' : 'Reddet', danger: verdict !== 'approve',
+      input: { label: verdict === 'approve' ? 'Not (isteğe bağlı)' : 'Ret gerekçesi', required: verdict !== 'approve', min: 5, minMessage: 'Ret gerekçesi yazın.' } });
+    if (note === null) return;
+    try {
+      const d = await api('POST', `/api/class-changes/${ch.id}/decision`, { verdict, note });
+      toast(d.status === 'applied' ? 'Sınıf düşürüldü.' : d.status === 'stale' ? 'Uygulanmadı: sütunun sınıfı öneriden sonra değişmiş.' : 'Öneri reddedildi; eski sınıf korunuyor.', d.status === 'stale');
+      reload();
+    } catch (err) { toast(err.message, true); }
+  };
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row' }, h('strong', {}, `${ch.app} · ${ch.env} · ${where}`), badge(ch.status, ch.status_label),
+      h('span', { class: 'small muted' }, `${proposer(ch)} · ${fmtDate(ch.proposed_at)}`)),
+    kv([['Değişiklik', `${ch.old_label} → ${ch.new_label}`], ['Kaynak', ch.source_label], ['Gerekçe', ch.note || '—'], ['Sözleşme', link(`#/sozlesme/${ch.contract_id}`, 'Sütunu ve kullananları gör')]]),
+    ch.can_decide ? h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'primary', onclick: () => decide('approve') }, 'Onayla'),
+      h('button', { type: 'button', class: 'danger', onclick: () => decide('reject') }, 'Reddet')) : null);
 }
 
 // ------------------------------------------------------------------------------------------------ bağlantılar
@@ -383,7 +446,8 @@ export async function inboxView(main) {
   const reload = () => inboxView(main);
   mount(main, h('h1', {}, 'Onay kutusu'), h('p', { class: 'lead' }, 'Sahip olduğunuz uygulamalar ya da güvenlik onaylayıcısı sıfatınızla kararınızı bekleyen talepler.'),
     data.items.length ? table(REQ_COLS, data.items, (r) => { location.hash = `#/talep/${r.id}`; }) : h('div', { class: 'notice ok' }, 'Kararınızı bekleyen talep yok.'),
-    data.settings.length ? h('div', {}, h('h2', {}, 'Ayar değişiklikleri'), data.settings.map((ch) => settingChange(ch, reload))) : null);
+    data.settings.length ? h('div', {}, h('h2', {}, 'Ayar değişiklikleri'), data.settings.map((ch) => settingChange(ch, reload))) : null,
+    data.classes?.length ? h('div', {}, h('h2', {}, 'Veri sınıfı düşürmeleri'), h('p', { class: 'small muted' }, 'Kişisel ya da kısıtlı sınıftan düşürme sizin onayınızı bekliyor; o zamana kadar eski sınıf geçerli.'), data.classes.map((ch) => classChange(ch, reload))) : null);
 }
 
 // ------------------------------------------------------------------------------------------------ ayarlar (dört göz)

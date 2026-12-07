@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import ratelimit, sessions
-from ..services import agents, catalog, dispatch, export, governance, identity, migration, requests, usage
+from ..services import agents, catalog, classes, dispatch, export, governance, identity, migration, requests, usage
 from ..services.errors import ServiceError, forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -218,14 +218,25 @@ def contract_detail(contract_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any
                                "FROM orc.contract_change WHERE contract_id = %s ORDER BY id DESC LIMIT 200",
                                (contract_id,)).fetchall()
     return {**_contract_summary(row), "description": row["description"], "content": row["content"], "changes": changes,
-            "can_classify": row["app"] in ctx.actor.owns or "security_approver" in ctx.actor.roles}
+            "can_classify": row["app"] in ctx.actor.owns or "security_approver" in ctx.actor.roles,
+            "class_changes": classes.for_contract(ctx.conn, ctx.actor, contract_id)}
 
 
 @router.put("/contracts/{contract_id}/columns/{obj}/{column}/classification")
 def set_classification(contract_id: int, obj: str, column: str, body: schemas.ClassificationIn,
                        ctx: Ctx = Depends(auth)) -> dict[str, Any]:
-    catalog.set_classification(ctx.conn, ctx.actor, contract_id, obj, column, body.classification, body.note)
-    return {"ok": True}
+    """Sıkılaştırma hemen uygulanır; kişisel/kısıtlı sınıftan düşürme güvenlik onayı bekler (ADR-0022)."""
+    return catalog.set_classification(ctx.conn, ctx.actor, contract_id, obj, column, body.classification, body.note)
+
+
+@router.post("/class-changes/{change_id}/decision")
+def decide_class_change(change_id: int, body: schemas.SettingDecisionIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return classes.decide(ctx.conn, ctx.actor, change_id, body.verdict, body.note, is_demo=bool(ctx.user.get("is_demo")))
+
+
+@router.post("/class-changes/{change_id}/withdraw")
+def withdraw_class_change(change_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return classes.withdraw(ctx.conn, ctx.actor, change_id)
 
 
 @router.get("/contracts/{contract_id}/migration")
@@ -359,7 +370,8 @@ def revoke_agent(agent_id: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
 
 @router.get("/inbox")
 def inbox(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
-    return {"items": requests.inbox(ctx.conn, ctx.actor), "settings": governance.pending_for(ctx.conn, ctx.actor)}
+    return {"items": requests.inbox(ctx.conn, ctx.actor), "settings": governance.pending_for(ctx.conn, ctx.actor),
+            "classes": classes.pending_for(ctx.conn, ctx.actor)}
 
 
 @router.get("/policy")

@@ -77,6 +77,10 @@ def test_exports_end_to_end(orc_db):
         # Abonelikten sonra bir sütun kısıtlıya alınır: envanterde işaretli görünmeli.
         assert demo.put(f"/api/contracts/{contract_id}/columns/ci/name/classification",
                         json={"classification": "restricted", "note": "deneme"}).status_code == 200
+        # Bekleyen sınıf düşürmesi (ADR-0022): karar verilene kadar sütun envanterde kişisel kalır, öneri görünür.
+        r = demo.put(f"/api/contracts/{contract_id}/columns/ci/owned_by_name/classification",
+                     json={"classification": "internal", "note": "Takma ad taşıyor artık"})
+        assert r.status_code == 200 and r.json()["status"] == "pending"
 
         # Yetki ve CSRF
         assert viewer.post("/api/export/kisisel-veri", json={}).status_code == 403
@@ -96,7 +100,8 @@ def test_exports_end_to_end(orc_db):
         assert set(by_col) == {"owned_by_name", "name"}
         owner = by_col["owned_by_name"]
         assert owner["Tüketici uygulama"] == "GRC Platformu" and owner["Üretici uygulama"] == "Evren CMDB"
-        assert owner["Veri sınıfı"] == "Kişisel veri" and owner["Amaç"] == SPEC["purpose"]
+        assert owner["Veri sınıfı"] == "Kişisel veri — düşürme önerisi: → İç (güvenlik onayı bekliyor)"
+        assert owner["Amaç"] == SPEC["purpose"]
         assert owner["Erişimi açan talep"] == f"T-{rid}" and owner["Erişim başlangıcı"].endswith("UTC")
         assert "Demo Onaycı (demo.onayci; " in owner["Onaylayanlar"] and "demo hesap" in owner["Onaylayanlar"]
         assert owner["Okuyabilen roller (tüketicide)"] == "tedarik_app" and owner["Bağlantı durumu"] == "Etkin"

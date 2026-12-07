@@ -19,7 +19,7 @@ from .. import audit
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
 from ..security import ratelimit
-from . import agents, catalog, governance, identity, insights, requests
+from . import agents, catalog, classes, governance, identity, insights, requests
 from .channels import ChannelError, Channels, Message
 from .errors import forbidden, invalid
 
@@ -30,7 +30,7 @@ LEASE = timedelta(minutes=5)
 SUGGESTION_KINDS = ("failed_request", "agent_token")   # kritik olmasa da bildirilen öneriler
 WARNING_KINDS = ("contract_migration",)                 # uyarı düzeyinden itibaren bildirilenler (kapanış yaklaşıyor)
 KIND_LABELS = {"approval": "Onay bekleyen talep", "setting": "Ayar değişikliği", "suggestion": "Öneri",
-               "key": "İmza anahtarı", "test": "Deneme"}
+               "key": "İmza anahtarı", "test": "Deneme", "classification": "Veri sınıfı düşürme"}
 _CTRL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
@@ -80,8 +80,19 @@ def derive(conn: Any, keys: tuple[str, str | None, tuple[str, ...]] | None = Non
                                           _clean(f"Onay bekleyen ayar değişikliği: {label}"
                                                  + (" (gevşetme)" if c["relaxes"] else "")),
                                           "#/onay", f"setting:{c['id']}")
+    # Sınıf düşürme (ADR-0022): başlıkta sütun adı yok (bildirim ayrıntı taşımaz); uygulama ve ortam yeter.
+    for c in conn.execute("SELECT cc.id, i.app, i.env FROM orc.class_change cc JOIN orc.contract k ON k.id = cc.contract_id "
+                          "JOIN orc.app_instance i ON i.id = k.instance_id WHERE cc.status = 'pending' ORDER BY cc.id"):
+        team[f"classification:{c['id']}"] = Item(
+            "classification", "warning", _clean(f"Onay bekleyen veri sınıfı düşürmesi: {apps.get(c['app'], c['app'])} · "
+                                                f"{envs.get(c['env'], c['env'])}"), "#/onay", f"classification:{c['id']}")
     for a in actors:
         mine = people[a.username]
+        for c in classes.pending_for(conn, a):
+            t = team.get(f"classification:{c['id']}")
+            if t:
+                mine[t.key] = Item(t.kind, t.severity, t.title.replace("Onay bekleyen", "Kararınızı bekleyen", 1),
+                                   t.link, t.key)
         for r in requests.inbox(conn, a):
             t = team.get(f"approval:{r['id']}")
             if t:

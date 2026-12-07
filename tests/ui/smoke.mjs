@@ -1,5 +1,5 @@
-// Tarayıcı testi (Playwright): giriş, gezinme, bağlantı sihirbazı → talep, demo onaycıyla dört göz, katılım analizi,
-// klavye, mobilde yatay taşma, konsol/CSP hatası yok. Kullanım: BASE=… ADMIN_PW=… DEMO_PW=… node tests/ui/smoke.mjs
+// Tarayıcı testi (Playwright): giriş, gezinme, bağlantı sihirbazı → talep, demo onaycıyla dört göz (talep, ayar, sınıf
+// düşürme), katılım analizi, klavye, mobilde yatay taşma, konsol/CSP hatası yok. Kullanım: BASE=… ADMIN_PW=… DEMO_PW=… node tests/ui/smoke.mjs
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 const require = createRequire(import.meta.url);
@@ -105,6 +105,25 @@ try {
   await page.getByText(/\d{2}\.\d{2}\.\d{4}.* \(3 gün önce\)/).waitFor();
   step('kullanım ölçümü: bağlantı ekranında son okuma');
 
+  // Sınıf düşürmenin dört gözü (ADR-0022): üretici sahibi kişisel veriyi düşürmek ister; öneri güvenlik onayına gider,
+  // o zamana kadar eski sınıf geçerli kalır.
+  await page.goto(`${BASE}/#/sozlesme/${v1.id}`);
+  const ownerSel = page.getByLabel('risk.owner veri sınıfı', { exact: true });
+  if ((await ownerSel.inputValue()) !== 'personal') fail('GRC risk.owner kişisel veri sayılmadı');
+  await ownerSel.selectOption('internal');
+  await page.getByRole('dialog').getByLabel('Gerekçe').fill('kısa');
+  await page.getByRole('dialog').getByRole('button', { name: 'Onaya gönder' }).click();
+  await page.getByText('Neden artık daha düşük sınıfta olduğunu yazın (en az 10 karakter).').waitFor();
+  await page.getByRole('dialog').getByLabel('Gerekçe').fill('Ad yerine rol kodu taşıyor (GRC beyanı)');
+  await page.getByRole('dialog').getByRole('button', { name: 'Onaya gönder' }).click();
+  await page.getByText('Düşürme güvenlik onayına gönderildi; onaylanana kadar eski sınıf geçerli.').waitFor();
+  await page.getByText(/→ İç düşürmesi \(yonetici\)/).waitFor();
+  if ((await ownerSel.inputValue()) !== 'personal') fail('sınıf düşürme onaysız uygulandı');
+  if (!(await page.getByRole('button', { name: 'Geri çek' }).count())) fail('öneren geri çekme düğmesini görmüyor');
+  if (await page.getByRole('link', { name: 'Karar ver' }).count()) fail('öneren kendi düşürmesine karar verebiliyor görünüyor');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/08-sinif-dusurme.png`, fullPage: true });
+  step('sınıf düşürme: öneri güvenlik onayına gitti, eski sınıf (kişisel) geçerli');
+
   await page.goto(`${BASE}/#/yeni`);
   await page.getByLabel('Ortam').selectOption('uretim');
   await page.getByLabel('Veriyi okuyacak uygulama (tüketici)').selectOption('itsm');
@@ -185,6 +204,7 @@ try {
   step(`bildirim: demo onaycı ${code} için bildirim aldı, bağlantı talebi açtı`);
   await page.goto(`${BASE}/#/onay`);
   await page.getByRole('link', { name: code }).click();
+  await page.getByRole('heading', { name: new RegExp(`^${code}:`) }).waitFor();
   await page.getByRole('button', { name: 'Onayla' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
   await page.locator('.badge', { hasText: 'Onaylandı' }).first().waitFor();
@@ -194,11 +214,23 @@ try {
   await page.goto(`${BASE}/#/onay`);
   await page.getByRole('heading', { name: 'Ayar değişiklikleri' }).waitFor();
   await page.getByText('FDW parolasının en çok yaşı: 180 gün → 120 gün').waitFor();
-  await page.getByRole('button', { name: 'Onayla' }).click();
+  await page.locator('.panel', { hasText: 'FDW parolasının en çok yaşı' }).getByRole('button', { name: 'Onayla' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
   await page.getByText('Ayar değişti.').waitFor();
+  await page.getByRole('heading', { name: 'Veri sınıfı düşürmeleri' }).waitFor();
+  const cls = page.locator('.panel', { hasText: 'grc_share_v1.risk.owner' });
+  await cls.getByText('Kişisel veri → İç', { exact: true }).waitFor();
+  await cls.getByText('Ad yerine rol kodu taşıyor (GRC beyanı)').waitFor();
+  await cls.getByRole('button', { name: 'Onayla' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
+  await page.getByText('Sınıf düşürüldü.').waitFor();
   await page.getByText('Kararınızı bekleyen talep yok.').waitFor();
-  step('demo onaycı ayar değişikliğini onay kutusundan onayladı');
+  if (await page.getByRole('heading', { name: 'Veri sınıfı düşürmeleri' }).count()) fail('karar verilen düşürme onay kutusunda kaldı');
+  step('demo onaycı ayar değişikliğini ve sınıf düşürmesini onay kutusundan onayladı');
+  await page.goto(`${BASE}/#/sozlesme/${v1.id}`);
+  await page.getByRole('heading', { name: 'Sürüm geçişi' }).waitFor();
+  if ((await page.getByLabel('risk.owner veri sınıfı', { exact: true }).inputValue()) !== 'internal') fail('onaylanan düşürme uygulanmadı');
+  step('sözleşmede sütun artık İç (sahip kararı)');
   await page.goto(`${BASE}/#/denetim`);
   await page.getByRole('heading', { name: 'Dışa aktar (CSV)' }).waitFor();
   const [dl] = await Promise.all([page.waitForEvent('download'),

@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -318,6 +318,42 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
       gelen başlık.
     - Geçişte son okuma; tarayıcıda Ajanlar ekranının sertifika sütunu.
   - CI'a nginx eklendi (`ORC_REQUIRE_NGINX=1`). Yalnız test aracıdır, ürün imajına girmez.
+- **Adım 16 (07.12.2026): veri sınıfı düşürmenin dört gözü (ADR-0022).**
+  - **İtiraz, kapsam genişletildi:** yalnız panelden düşürmeyi onaya bağlamak açığı kapatmazdı. Sınıf dört yoldan
+    düşebiliyordu ve öbür üçü sessizdi:
+    - panel;
+    - üreticinin beyanı (E-F6);
+    - tahmin (açıklama değişir);
+    - yeni sürüm şeması (`share_v2` sıfırdan tahminle başlar).
+  - **Karar: sınıf mandalı.**
+    - Kişisel ya da kısıtlı sınıftan her düşüş, kaynağı ne olursa olsun, öneri olarak bekler. Sözleşmede eski sınıf
+      kalır; bu yüzden etkilenen bağlantılar, yeni talepler, öneriler ve KVKK envanteri eski sınıfla değerlendirilir.
+    - Kararı güvenlik onaylayıcısı verir, öneren veremez. Veritabanı kısıtı da bunu korur.
+    - Sıkılaştırma ve iç → genel hemen uygulanır. İç ile genel arasında kural farkı yok; onaya bağlamak boş iş olurdu.
+  - **Ayrıntılar:**
+    - Panelden düşürme en az 10 karakter gerekçe ister. Ret de gerekçe ister.
+    - Öneren "Geri çek" ile öneriyi kaldırabilir.
+    - Onay anında sınıf değişmişse ya da sütun doğrudan sıkılaştırılmışsa öneri "eskidi" olur.
+    - Kaynak eski sınıfa dönerse katalog önerisi eskir. Reddedilen beyan aynı kaldıkça yeniden açılmaz.
+    - Onaylanan sahip kararı kalıcıdır (`column_class`).
+  - **Görünürlük:**
+    - sözleşme ekranında sütun altında bekleyen ya da reddedilen düşürme;
+    - onay kutusunda "Veri sınıfı düşürmeleri";
+    - güvenlik onaylayıcılarına bildirim (başlıkta sütun adı yok);
+    - denetim izinde `class_change_*`;
+    - KVKK envanterinde "düşürme önerisi: → İç (güvenlik onayı bekliyor)".
+  - **Bulgu:** GRC paylaşımının kişi sütunları (`owner`, `approver`: risk, kontrol, istisna sahibi) tahminde "iç"
+    çıkıyordu. Tahmin düzeltildi; kaynağında beyan için G-F9 yazıldı.
+  - **Bu hangi uygulamanın işi?**
+    - Sınıfın kaynağı üretici uygulamadır: Evren E-F6, GRC G-F9. Bunlara orkestratör tarafında ek iş gerekmez.
+    - Orkestratörün işi yalnız düşürme kararının dört gözüdür.
+  - **Testler:** 331, atlanan yok.
+    - Yeni PostgreSQL testleri 7: panel, sıkılaştırma, geri çekme, eskime, üretici beyanı mandalı, tahmin, yeni sürüm
+      tabanı, servis korumaları.
+    - Birim testleri: `needs_approval`, `hold_downgrades`, GRC kişi sütunları.
+    - KVKK envanterinde bekleyen düşürme.
+    - Tarayıcı: sahip düşürür (kısa gerekçe reddedilir, eski sınıf kalır, öneren karar bağlantısı görmez); demo onaycı
+      onay kutusundan onaylar, sütun İç olur.
 
 ## Bilinen eksikler
 
@@ -332,6 +368,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8/E-F9/E-F10 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
+  Kişisel/kısıtlı sınıftan düşürme güvenlik onayı bekler (ADR-0022). Sütun kaldırılıp yeniden eklenirse yeni sütun
+  sayılır (tabanı yok); sahip kararı üreticinin sonraki daha sıkı beyanını gölgeler.
 - İmaj imzası ve kayıt defteri yok (proje sahibinin kararı, ADR-0019); SBOM taban imajın işletim sistemi paketlerini
   kapsamaz.
 - Sürüm geçişinde yeniden adlandırılan sütunu kişi eşler; sertifikalı bağlantıda yeni sürüm rolü yeni sertifika ister.
@@ -355,7 +393,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - GRC'deki `claude/fdw-hazirligi` dalının silinmesi istendi; bu oturumun git erişimi dal silmeye izin vermedi (403).
   GitHub'da Branches sayfasından silinmeli.
 - Dört göz için şimdilik demo onaylayıcı kullanılıyor (proje sahibinin kararı, 06.12.2026); canlıya geçmeden gerçek
-  güvenlik onaylayıcısı tanımlanmalı.
+  güvenlik onaylayıcısı tanımlanmalı. Sınıf düşürmeleri (ADR-0022) de yalnız güvenlik onaylayıcısının kararıyla
+  uygulanır; gerçek onaylayıcı yoksa öneriler bekler.
 - Kurumsal kimlik sağlayıcısı kararı (OIDC; Evren'in sözleşmesi Entra ID kimliklerini taşıdığı için büyük olasılıkla
   Entra ID). Karar gelene kadar OIDC'ye başlanmıyor.
 - Bildirim kanalları kurumun altyapısıdır: SMTP sunucusu ve gönderen adres, Teams kanalı için iş akışı (webhook)

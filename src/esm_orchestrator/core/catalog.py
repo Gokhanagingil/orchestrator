@@ -12,7 +12,7 @@ Anlık görüntü biçimi (ajan üretir, ``esm_agent.snapshot``):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import classify, names
@@ -40,6 +40,25 @@ def contracts_from_snapshot(app: str, env: str, snap: dict[str, Any],
             objects.append(SharedObject(obj["name"], obj.get("kind", "view"), obj.get("description", ""), tuple(cols)))
         out.append(Contract(app, env, schema, version, tuple(objects)))
     return out
+
+
+def hold_downgrades(contract: Contract, previous: dict[tuple[str, str], str]
+                    ) -> tuple[Contract, list[tuple[str, str, str, str]]]:
+    """Sınıf mandalı (ADR-0022). ``previous``: (görünüm, sütun) → yürürlükteki sınıf (aynı sözleşmenin son içeriği ya da
+    yeni sürümde önceki sürümünki). Kişisel ya da kısıtlı sınıftan düşüş uygulanmaz: eski sınıf kalır ve
+    (görünüm, sütun, eski, aday) listesi döner; karar güvenlik onaylayıcısınındır. Sıkılaştırma ve yeni sütun hemen geçer."""
+    held: list[tuple[str, str, str, str]] = []
+    objects = []
+    for obj in contract.objects:
+        cols = []
+        for col in obj.columns:
+            prev = previous.get((obj.name, col.name))
+            if prev and classify.needs_approval(prev, col.classification):
+                held.append((obj.name, col.name, prev, col.classification))
+                col = replace(col, classification=prev)
+            cols.append(col)
+        objects.append(replace(obj, columns=tuple(cols)))
+    return replace(contract, objects=tuple(objects)), held
 
 
 @dataclass(frozen=True)

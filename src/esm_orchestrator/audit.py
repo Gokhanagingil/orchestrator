@@ -36,6 +36,9 @@ ACTION_LABELS = {
     "notification_prefs_changed": "Bildirim tercihi değişti", "notify_test": "Deneme bildirimi",
     "password_change_failed": "Parola değiştirme reddedildi", "audit_exported": "Kayıt dışa aktarıldı",
     "contract_deprecated": "Sözleşmeye kapanış tarihi verildi", "contract_undeprecated": "Kapanış tarihi kaldırıldı",
+    "class_change_proposed": "Sınıf düşürme önerildi", "class_change_applied": "Sınıf düşürüldü",
+    "class_change_rejected": "Sınıf düşürme reddedildi", "class_change_withdrawn": "Sınıf düşürme geri çekildi",
+    "class_change_stale": "Sınıf düşürme önerisi eskidi",
 }
 
 

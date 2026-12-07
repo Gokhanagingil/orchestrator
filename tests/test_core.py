@@ -48,6 +48,9 @@ def test_share_schema_version_and_names():
     ("owned_by", "", "personal"),
     ("owned_by_name", "", "personal"),
     ("assigned_to", "", "personal"),
+    ("owner", "Risk sahibi (kişi)", "personal"),   # GRC paylaşımı (G-F6): risk, kontrol, istisna sahibi
+    ("approver", "Onaylayan (kişi)", "personal"),
+    ("owner_group", "", "internal"),
     ("support_group_name", "", "internal"),
     ("os_end_of_support", "İşletim sistemi destek sonu", "internal"),
     ("hostname", "", "internal"),
@@ -64,6 +67,27 @@ def test_classify(column, description, expected):
 def test_classify_stricter():
     assert classify.stricter("internal", "personal") == "personal"
     assert classify.stricter("restricted", "public") == "restricted"
+
+
+def test_downgrade_needs_approval_only_from_sensitive_classes():
+    """ADR-0022: kişisel/kısıtlı sınıftan her düşüş onay ister; sıkılaştırma ve iç → genel istemez."""
+    assert classify.needs_approval("personal", "internal") and classify.needs_approval("restricted", "personal")
+    assert classify.needs_approval("restricted", "public")
+    assert not classify.needs_approval("internal", "public") and not classify.needs_approval("internal", "personal")
+    assert not classify.needs_approval("personal", "personal") and not classify.needs_approval("personal", "restricted")
+
+
+def test_hold_downgrades_keeps_previous_class():
+    from esm_orchestrator.core import catalog as core_catalog
+    from esm_orchestrator.core.model import Column, Contract, SharedObject
+    cols = (Column("a", "text", "", "internal", 1), Column("b", "text", "", "public", 2),
+            Column("c", "text", "", "restricted", 3), Column("d", "text", "", "internal", 4))
+    contract = Contract("evren", "uretim", "share_v1", 1, (SharedObject("ci", "view", "", cols),))
+    held_contract, held = core_catalog.hold_downgrades(
+        contract, {("ci", "a"): "personal", ("ci", "b"): "internal", ("ci", "c"): "personal"})
+    got = {c.name: c.classification for c in held_contract.objects[0].columns}
+    assert got == {"a": "personal", "b": "public", "c": "restricted", "d": "internal"}   # d: yeni sütun
+    assert held == [("ci", "a", "personal", "internal")]
 
 
 # --- işlem sözlüğü ---------------------------------------------------------------------------------------------------

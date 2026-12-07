@@ -17,7 +17,7 @@ from .. import audit
 from ..core import approvals
 from ..core import plan as plan_mod
 from ..core.classify import LABELS as CLASS_LABELS
-from . import catalog, requests
+from . import catalog, classes, requests
 from .errors import invalid
 
 REPORTS = {
@@ -27,7 +27,8 @@ REPORTS = {
 }
 MAX_ROWS = 50_000
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
-SOURCE_LABELS = {"owner": "Üretici sahibinin kararı", "producer": "Üreticinin beyanı", "guess": "Orkestratörün tahmini"}
+SOURCE_LABELS = {"owner": "Üretici sahibinin kararı", "producer": "Üreticinin beyanı", "guess": "Orkestratörün tahmini",
+                 "held": "Önceki sınıf korunuyor (kaynak daha düşük bildiriyor; düşürme onayda ya da reddedildi)"}
 SUB_STATUS = {"active": "Etkin", "broken": "Sözleşme kırık", "failed": "Son değişiklik başarısız", "applying": "Uygulanıyor",
               "pending": "Onay bekliyor", "draft": "Taslak", "revoked": "Kesildi"}
 HEALTH = {"ok": "Sağlıklı", "degraded": "Sorunlu", "down": "Çalışmıyor", "unknown": "Bilinmiyor"}
@@ -89,8 +90,10 @@ def _column_history(done: list[dict[str, Any]]) -> dict[tuple[str, str], dict[st
 
 def personal_inventory(conn: Any) -> tuple[list[str], list[list[Any]]]:
     """Bugün açık bağlantılarda kişisel (ve sonradan kısıtlıya alınmış) her sütun: kim, neyi, hangi amaçla, kimin
-    onayıyla, ne zamandan beri okuyor. Ölçüt son uygulanan durumdur (``applied_spec``), istenen değil."""
+    onayıyla, ne zamandan beri okuyor. Ölçüt son uygulanan durumdur (``applied_spec``), istenen değil. Onay bekleyen
+    sınıf düşürmesi (ADR-0022) satırda görünür; karar verilene kadar sütun envanterde kalır."""
     names = catalog.app_names(conn)
+    lowering = classes.pending_by_column(conn)
     envs = {r["key"]: r["name"] for r in conn.execute("SELECT key, name FROM orc.environment")}
     subs = conn.execute(
         "SELECT s.id, s.status, s.health, s.applied_spec, ci.app AS consumer FROM orc.subscription s "
@@ -116,11 +119,14 @@ def personal_inventory(conn: Any) -> tuple[list[str], list[list[Any]]]:
                 if col is None or col.classification not in ("personal", "restricted"):
                     continue
                 req = history.get((obj_name, col_name))
+                down = lowering.get((contract_row["id"], obj_name, col_name))
                 out.append([
                     names.get(s["consumer"], s["consumer"]), names.get(spec["producer"], spec["producer"]),
                     envs.get(spec["env"], spec["env"]), spec["schema"], contract.version, obj_name, col_name,
                     CLASS_LABELS.get(col.classification, col.classification)
-                    + (" (abonelikten sonra kısıtlıya alındı)" if col.classification == "restricted" else ""),
+                    + (" (abonelikten sonra kısıtlıya alındı)" if col.classification == "restricted" else "")
+                    + (f" — düşürme önerisi: → {CLASS_LABELS.get(down['new_class'], down['new_class'])} "
+                       "(güvenlik onayı bekliyor)" if down else ""),
                     SOURCE_LABELS.get(source.get((obj_name, col_name), ""), ""), spec.get("purpose", ""),
                     ", ".join(spec.get("reader_roles") or []),
                     req["finished_at"] if req else None, f"T-{req['id']}" if req else "",
