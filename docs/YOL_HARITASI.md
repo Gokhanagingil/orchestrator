@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 18). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 19). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -27,7 +27,7 @@ sahibine yazılır.
 | Veri sınıfı düşürmenin dört gözü, sınıf mandalı, sahip kararının tabanı (ADR-0022, ADR-0023) | Tamam | Birim, PostgreSQL (panel, üretici beyanı, tahmin, yeni sürüm, kaynağın sıkılaşması), tarayıcı | Sınıfın kaynağı Evren'de E-F6, GRC'de G-F9 |
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
 | Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi, geçiş ekranında son okuma (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
-| Canlıya hazırlık: dört gözün işletilebilirliği, yedekten geri yükleme sınaması (ADR-0024) | Tamam | Birim (bütün talep durumları), PostgreSQL, CI'da konteyner araçlarıyla geri yükleme, tarayıcı | Kişileri kurum atar; gerçek yedek pilotta bir kez geri yüklenmeli |
+| Canlıya hazırlık: dört gözün işletilebilirliği, yedekten geri yükleme sınaması, durumdan türetilen üretim kontrol listesi (ADR-0024) | Tamam | Birim (bütün talep durumları), PostgreSQL, CI'da konteyner araçlarıyla geri yükleme, tarayıcı | Kişileri kurum atar; gerçek yedek pilotta bir kez geri yüklenmeli |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
 | SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
@@ -49,21 +49,29 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 | 3 | Üretim: demo hesabı kapalı, OIDC, bildirim kanalı bağlı, yedek geri yükleme denemesi, izleme | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
 | 4 | PPM ve CRM katılımı | Uygulama ekipleri | Katılım analiziyle |
 
-**Üretim kontrol listesi.**
+**Üretim kontrol listesi.** Orkestratörün görebildiği maddeler **Yönetim → Canlıya hazırlık** ekranında ve `check`
+çıktısında durumdan türetilir ("N/10 tamam"); elle işaretlenmez, kurulum değişince kendiliğinden değişir (ADR-0024
+madde 7). Liste tamam olmadan canlıya geçilmez.
 
-- `check` temiz.
-- Demo hesabı kapalı (`ORC_ALLOW_DEMO=0`, hesap devre dışı).
-- En az iki gerçek onaylayıcı.
-- Bütün bağlantılarda `sslmode=verify-full`.
-- Yedek alındı ve geri yükleme denendi (`audit verify`).
+Panelde ve `check`'te (türetilen):
+
+- Üretim kipi ve HTTPS adresi (`check` de temiz).
+- Dört göz gerçek kişilerle işliyor; en az iki gerçek onaylayıcı, hesap uyarısı yok.
+- Demo hesaplar kapalı (`ORC_ALLOW_DEMO=0`, hesap devre dışı).
+- Bütün veritabanı kayıtlarında `sslmode=verify-full`; orkestratörün kendi veritabanı bağlantısı da.
+- İmza anahtarı tanımlı ve yenilemesi bir kez denendi (KURULUM.md §9).
+- Sızmış parola listesi yerinde.
+- Bildirim kanalı bağlı ve deneme bildirimi geçti (Yönetim → Bildirim kanalları).
+- Bütün ajanlar bağlı.
+- KVKK kişisel veri envanteri dışa aktarıldı (Denetim izi → Dışa aktar) ve veri sorumlusunun envanterine eklendi.
+
+Elle doğrulanır (orkestratör göremez; listede "Elle" satırı):
+
+- Kurumun gerçek yedeği pilotta bir kez geri yüklendi (`audit verify`; yordam KURULUM §9, CI sentetik veriyle sınıyor).
 - İmza anahtarı yedeği kasada.
 - Ajan belirteçleri yalnız 0600 dosyalarda; ajan durum dizinleri kalıcı ve yedekli (yenilenen belirteç ve güvenilen
   imza anahtarları orada).
-- İmza anahtarı yenilemesi bir kez denendi (KURULUM.md §9).
-- Bildirim kanalı bağlı ve deneme bildirimi geçti (Yönetim → Bildirim kanalları); sızmış parola listesi yerinde
-  (`check`'te `!` yok).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
-- KVKK kişisel veri envanteri dışa aktarıldı ve veri sorumlusunun envanterine eklendi (Denetim izi → Dışa aktar).
 - Canlıya giden sürümün SBOM'u (CI yapıtı) kurumun açık yönetimi aracına alındı.
 
 ## 3. Yapılacaklar (orkestratör)
@@ -75,6 +83,12 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 19, 07.12.2026):
+
+- üretim kontrol listesi panelde ve `check`'te: orkestratörün görebildiği on madde kendi verisinden ve ayarından
+  türetilir (Tamam / Eksik), göremediği beş madde "Elle" satırında adıyla durur; her eksik ne yapılacağını söyler
+  (ADR-0024 madde 7).
 
 Bitti (Adım 18, 07.12.2026):
 
@@ -187,7 +201,7 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
    korur.
 7. **Demo onaylayıcıyı ilk gerçek bağlantıdan önce kapatırdım** ve en az iki gerçek onaylayıcı atardım: biri uygulama
    tarafından, biri güvenlikten. Dört göz ancak gerçek iki kişiyle anlam taşır. **Yönetim → Canlıya hazırlık** boş
-   görünmeden canlıya geçmezdim (ADR-0024).
+   görünmeden ve oradaki üretim kontrol listesi "10/10 tamam" demeden canlıya geçmezdim (ADR-0024).
 8. **Öneri ekranını haftalık 15 dakikalık bir rutine bağlardım.** Kapatılan öneriler gerekçeli kalır, böylece denetimde
    "neden görmezden gelindi?" sorusunun yanıtı hazırdır.
 9. **Yedekten geri yüklemeyi canlıdan önce bir kez denerdim.** Denenmemiş yedek yedek sayılmaz. Geri yüklemeden sonra

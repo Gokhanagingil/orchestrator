@@ -130,6 +130,11 @@ anahtarı ve izinleri, veritabanı bağlantısının TLS'i, veritabanı rolünü
 yönetici, güvenlik onaylayıcısı, denetim zinciri ve demo hesabı. Compose'ta "sertifika doğrulanmıyor" uyarısı beklenir:
 veritabanı aynı makinededir ve yalnız iç ağdadır.
 
+`check`'in sonunda **üretim kontrol listesi** özetlenir (`! Üretim kontrol listesi: N/10 tamam`, altında `- Eksik:` ve
+`- Elle:` satırları). Liste çıkış kodunu değiştirmez: kurulumun ilk günü maddelerin çoğu eksiktir. Aynı liste panelde
+**Yönetim → Canlıya hazırlık** bölümündedir. Canlıya geçmeden önce "10/10 tamam" olmalı; "Elle" satırındaki beş madde
+de ayrıca doğrulanmalıdır.
+
 Tarayıcıda `ORC_PUBLIC_URL`'yi açın ve yönetici hesabıyla girin. İlk girişte parolayı değiştirmeniz istenir.
 
 **Kurumsal TLS denetimli vekil arkasında derleme.** Kurum CA'sı imaja girmeden, BuildKit sırrı olarak verilir:
@@ -779,6 +784,7 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Sözleşmede sütunun kaynağı "önceki sınıf korunuyor"; üretici daha düşük sınıf bildiriyor | Kişisel ya da kısıtlı sınıftan düşüş güvenlik onayı bekliyor ya da reddedildi (ADR-0022) | **Onay kutusu → Veri sınıfı düşürmeleri** (güvenlik onaylayıcısı); reddedildiyse beyanı üretici sahibiyle konuşun. Onaylanana kadar eski sınıf geçerlidir |
 | Veri sınıfını düşürünce "onaya gönderildi" çıkıyor, sınıf değişmiyor | Kişisel ya da kısıtlı sınıftan düşürme dört gözlüdür | Öneren dışında bir güvenlik onaylayıcısı karar verir; öneren geri çekebilir |
 | Yönetimde "Dört göz tıkalı" satırı; girişte "Dört göz N durumda tıkalı" uyarısı | Bazı talepleri bugünkü kişilerle kimse onaylayamaz: uygulamanın sahibi yok, tek sahip kendi talebini açıyor ve güvenlik onaylayıcısı yok, ya da tek güvenlik onaylayıcısı kendi talebini açıyor. Demo hesaplar sayılmaz | Satırdaki **Ne yapmalı** önerisini uygulayın (sahip ya da onaylayıcı atayın). `check` aynı satırları gösterir |
+| `check`: "! Üretim kontrol listesi: N/10 tamam" | Orkestratörün kendi verisinden görebildiği canlı maddelerinden biri eksik (kip, demo hesap, `sslmode`, anahtar yenilemesi, bildirim denemesi, ajanlar, KVKK dışa aktarımı) | Altındaki `- Eksik:` satırının okla gösterdiği işi yapın; liste bir sonraki `check`'te ve panelde kendiliğinden güncellenir |
 | Sahibin verdiği sınıf kendiliğinden kalktı; sütunda "sahip kararı (…) kalktı: kaynak daha sıkı sınıf bildirdi" | Üretici sütunu, sahibin karar verdiği andakinden daha sıkı beyan etti ya da tahmin sıkılaştı (ADR-0023) | Bu bilinçli bir sıkılaştırmadır; denetim izinde "Sahip kararı kalktı" kaydı vardır. Yeniden düşürmek gerekiyorsa sahibe ve güvenlik onaylayıcısına gerekçeyle sorun; düşüş dört gözlüdür |
 
 ---

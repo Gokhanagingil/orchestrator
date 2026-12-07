@@ -177,7 +177,11 @@ try {
   await ready.getByText('Evren CMDB: uygulamanın sahibi yok (demo hesaplar sayılmaz).', { exact: false }).waitFor();
   await ready.getByText('Bugün yalnız demo hesap aşıyor; canlıda demo hesaplar kapalıdır.').first().waitFor();
   await ready.getByText('Ne yapmalı:').first().waitFor();
-  step('canlıya hazırlık: dört göz tıkanması, demo hesaplar sayılmadan');
+  await ready.getByRole('heading', { name: /Üretim kontrol listesi: \d+\/10 tamam/ }).waitFor();
+  const demoRow = ready.getByRole('row', { name: /Demo hesaplar kapalı/ });
+  await demoRow.getByText('Eksik', { exact: true }).waitFor();
+  await ready.getByRole('row', { name: /Orkestratörün göremedikleri/ }).getByText('Elle', { exact: true }).waitFor();
+  step('canlıya hazırlık: dört göz tıkanması, demo hesaplar sayılmadan; üretim kontrol listesi');
   await page.getByRole('heading', { name: 'İmza anahtarı' }).waitFor();
   await page.getByRole('heading', { name: 'Bildirim kanalları' }).waitFor();
   await page.getByRole('heading', { name: 'Ajan istemci sertifikası (mTLS)' }).waitFor();

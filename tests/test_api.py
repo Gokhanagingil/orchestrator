@@ -454,3 +454,62 @@ def test_readiness_in_production_mode_ignores_demo_and_reports_policy(env):
     texts = [x["text"] for x in r["four_eyes"]]
     assert any(t.startswith("Evren CMDB") and "ayrı kişiden" in t for t in texts)
     assert not any(x["demo_only"] for x in r["four_eyes"])
+
+
+def test_production_checklist_is_derived_from_state(env, capsys, monkeypatch):
+    c = client(env)
+    login(c, "yonetici", ADMIN_PW)
+    items = {x["key"]: x for x in c.get("/api/readiness").json()["checklist"]}
+    assert list(items) == ["mode", "people", "demo", "fdw_tls", "db_tls", "signing", "breached", "notify", "agents",
+                           "kvkk", "manual"]
+    assert {k for k, x in items.items() if x["status"] == "ok"} == {"fdw_tls", "db_tls"}   # tohumda verify-full
+    assert items["demo"]["detail"] == "ORC_ALLOW_DEMO açık; etkin demo hesap: demo.onayci."
+    assert items["manual"]["status"] == "manual" and all(x["fix"] for x in items.values() if x["status"] != "ok")
+    # Durum değişince madde kendiliğinden değişir: zayıf TLS ve KVKK dışa aktarımı.
+    with psycopg.connect(env["url"], row_factory=dict_row) as conn:
+        catalog.save_instance(conn, "yonetici", app="grc", env="test", db_host="grc-db-test.kurum.local",
+                              db_name="tedarik", reader_roles=["tedarik_app"], sslmode="require")
+        conn.commit()
+    assert c.post("/api/export/kisisel-veri", json={}).status_code == 200
+    items = {x["key"]: x for x in c.get("/api/readiness").json()["checklist"]}
+    assert items["fdw_tls"]["status"] == "missing" and items["fdw_tls"]["detail"] == "GRC Platformu (Test): require."
+    assert items["kvkk"]["status"] == "ok"
+    # check aynı listeyi özetler.
+    from esm_orchestrator import cli
+    monkeypatch.setenv("ORC_MODE", "development")
+    monkeypatch.setenv("ORC_DATABASE_URL", env["url"])
+    assert cli.main(["check"]) == 0
+    printed = capsys.readouterr().out
+    assert "! Üretim kontrol listesi: 2/10 tamam" in printed
+    assert ("  - Eksik: FDW bağlantılarında sunucu sertifikası doğrulanıyor (verify-full): "
+            "GRC Platformu (Test): require.") in printed
+    assert "  ✗" not in printed                                      # liste check'i düşürmez
+
+
+def test_production_checklist_all_done(env):
+    """Üretim ayarı, anahtar yenilemesi, kanal denemesi, bağlı ajan, dışa aktarma ve gerçek kişilerle liste tamam."""
+    from types import SimpleNamespace
+
+    from esm_orchestrator.services import readiness
+    prod = Settings(**{**env["settings"].__dict__, "mode": "production", "allow_demo": False})
+    with psycopg.connect(env["url"], row_factory=dict_row) as conn:
+        conn.execute("UPDATE orc.user_account SET disabled = true WHERE is_demo")
+        for username, roles, owns in (("guvenlik.uzmani", ["security_approver"], []),
+                                      ("evren.sahibi", [], ["evren"]), ("ikinci.yonetici", ["admin"], ["grc"])):
+            identity.create_user(conn, "yonetici", username=username, display_name=username, roles=roles, owns=owns,
+                                 password="Uzun-Ve-Ozel-Parola-2026!", must_change=False)
+        from esm_orchestrator.core.approvals import Actor
+        from esm_orchestrator.services import agents
+        admin = Actor("yonetici", frozenset({"admin"}), frozenset())
+        for i in conn.execute("SELECT app, env FROM orc.app_instance").fetchall():
+            agents.register(conn, admin, i["app"], i["env"])
+        conn.execute("UPDATE orc.agent SET status = 'active', last_seen_at = now() WHERE status <> 'revoked'")
+        conn.execute("INSERT INTO orc.notification_outbox (channel, kind, severity, title, link, dedupe_key, status, "
+                     "sent_at) VALUES ('webhook', 'test', 'info', 'Deneme', '#/bildirimler', 'test:x', 'sent', now())")
+        from esm_orchestrator import audit
+        audit.record(conn, "yonetici", "audit_exported", "export", "kisisel-veri", "dışa aktarıldı")
+        conn.commit()
+        r = readiness.report(conn, False, s=prod, signing_key=object(), signing_retired=("eski",),
+                             channels=SimpleNamespace(email=None, webhook=object()), breached=True)
+    assert r["ok"] and r["four_eyes"] == [] and r["accounts"] == []
+    assert [x["key"] for x in r["checklist"] if x["status"] != "ok"] == ["manual"]

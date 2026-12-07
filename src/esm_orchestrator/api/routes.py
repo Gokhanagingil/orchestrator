@@ -131,7 +131,10 @@ def users(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
 def readiness_report(request: Request, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     """Canlıya hazırlık: dört gözün bugünkü kişilerle işletilebilirliği ve hesap uyarıları (yalnız okur)."""
     ctx.require("admin", "security_approver", "auditor")
-    return readiness.report(ctx.conn, settings(request).allow_demo)
+    from ..security import passwords
+    s, st = settings(request), request.app.state
+    return readiness.report(ctx.conn, s.allow_demo, s=s, signing_key=st.signing_key, signing_retired=st.signing_retired,
+                            channels=st.channels, breached=passwords.breached_list_active())
 
 
 @router.post("/users", status_code=201)

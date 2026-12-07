@@ -669,7 +669,18 @@ async function readinessSection(box) {
   mount(box, section('Canlıya hazırlık',
     h('p', { class: 'small muted' }, 'Bugünkü kişiler ve onay politikasıyla her talebin onaylanabildiği denetlenir. Demo hesaplar sayılmaz; canlıda kapalıdır.'),
     r.ok ? h('p', { class: 'notice ok', role: 'status' }, 'Dört göz bütün uygulamalarda işliyor; hesap uyarısı yok.')
-      : h('ul', { class: 'plain' }, r.four_eyes.map((x) => item('down', 'Dört göz tıkalı', x)), r.accounts.map((x) => item('warning', 'Uyarı', x)))));
+      : h('ul', { class: 'plain' }, r.four_eyes.map((x) => item('down', 'Dört göz tıkalı', x)), r.accounts.map((x) => item('warning', 'Uyarı', x))),
+    r.checklist ? checklistTable(r.checklist) : null));
+}
+
+// Üretim kontrol listesi (YOL_HARITASI §2): durum orkestratörün kendi verisinden; "Elle" orkestratörün göremedikleri.
+const CHECK_STATUS = { ok: ['ok', 'Tamam'], missing: ['down', 'Eksik'], manual: ['pending', 'Elle'] };
+function checklistTable(items) {
+  const counted = items.filter((x) => x.key !== 'manual');
+  const done = counted.filter((x) => x.status === 'ok').length;
+  return [h('h3', {}, `Üretim kontrol listesi: ${done}/${counted.length} tamam`),
+    table([{ label: 'Madde', key: 'label' }, { label: 'Durum', render: (x) => badge(...CHECK_STATUS[x.status]) },
+      { label: 'Açıklama', render: (x) => h('div', {}, x.detail, x.fix ? h('div', { class: 'small muted' }, x.fix) : null) }], items)];
 }
 
 // İmza anahtarı yenileme (ADR-0013): panel yalnız gösterir; anahtar sunucu ayarından değişir (KURULUM.md).

@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı, canlıya hazırlık ve geri yükleme sınaması). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı, canlıya hazırlık, geri yükleme sınaması ve üretim kontrol listesi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -420,6 +420,33 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
       - üretim kipi ve ayrı kişi politikası;
       - geri yükleme ve değiştirilmiş yedek.
     - `check` satırları; tarayıcıda Canlıya hazırlık.
+
+- **Adım 19 (07.12.2026): üretim kontrol listesi panelde ve `check`'te, durumdan türetilir (ADR-0024 madde 7).**
+  - **Açık:** `YOL_HARITASI` §2'deki liste yalnız belgedeydi; elle işaretlenen liste kurulum değiştikçe eskir.
+    Maddelerin çoğu orkestratörün kendi verisinde zaten görünüyordu.
+  - **Karar:**
+    - Orkestratörün görebildiği on madde her açılışta yeniden hesaplanır:
+      - kip ve HTTPS adresi, dört göz, demo hesaplar;
+      - FDW kayıtlarında `verify-full`, kendi veritabanı bağlantısı;
+      - imza anahtarı ve yenilemesi (emekli anahtar), sızmış parola listesi;
+      - bildirim kanalı ve başarılı deneme bildirimi, ajanların son 20 dakikada bağlanması, KVKK dışa aktarımı.
+    - Göremediği beş madde tek "Elle" satırında adıyla durur ve tamam sayılmaz: gerçek yedeğin geri yüklenmesi, imza
+      anahtarı yedeği, ajan durum dizinleri, güvenlik duvarı, SBOM.
+    - Durumlar Tamam / Eksik / Elle. Her eksik ne yapılacağını ve KURULUM'un ilgili bölümünü söyler.
+    - Nerede görünür:
+      - Yönetim → Canlıya hazırlık: tablo, "N/10 tamam";
+      - `check`: `! Üretim kontrol listesi: N/10 tamam`, altında `- Eksik:` ve `- Elle:` satırları;
+      - `GET /api/readiness`.
+    - Liste `check`'in çıkış kodunu değiştirmez ve `✗` kullanmaz; kurulumun ilk günü maddelerin çoğu eksiktir.
+  - **Bu hangi uygulamanın işi?** Orkestratörün: kendi kurulumunun canlıya hazır olup olmadığı. Evren ve GRC'de iş yok.
+  - **Örnek kurulumda görünen:** geliştirme kipinde, demo hesap açık, bildirim kanalı ve ajan yok; liste eksikleri
+    tek tek gösteriyor.
+  - **Testler:** 349, atlanan yok.
+    - PostgreSQL ve API 2:
+      - liste durumdan türüyor: zayıf `sslmode` ve KVKK dışa aktarımı listeyi değiştiriyor, `check` özeti;
+      - üretim ayarı, yenilenmiş anahtar, bağlı ajanlar, deneme bildirimi ve gerçek kişilerle her madde tamam, yalnız
+        "Elle" kalıyor.
+    - Tarayıcıda liste başlığı, "Eksik" ve "Elle" satırları.
 
 ## Bilinen eksikler
 

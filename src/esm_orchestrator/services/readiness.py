@@ -152,7 +152,100 @@ def accounts(conn: Any, allow_demo: bool) -> list[dict[str, str]]:
     return out
 
 
-def report(conn: Any, allow_demo: bool) -> dict[str, Any]:
+def db_transport_note(database_url: str) -> str | None:
+    """Orkestratörün veritabanı bağlantısındaki TLS ayarına bakar (adres yazdırılmaz; içinde parola olabilir)."""
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        info = conninfo_to_dict(database_url)
+    except Exception:  # noqa: BLE001 - biçim hatasını bağlantı denemesi zaten bildirir
+        return None
+    host = str(info.get("host") or "")
+    if not host or host.startswith("/") or host in ("localhost", "127.0.0.1", "::1"):
+        return None
+    if info.get("sslmode") != "verify-full":
+        return (f"Veritabanı bağlantısı sunucu sertifikasını doğrulamıyor (sslmode={info.get('sslmode') or 'prefer'}). "
+                "Ayrı sunucuda sslmode=verify-full önerilir; aynı makinedeki iç ağda (compose) kabul edilebilir.")
+    return None
+
+
+MANUAL = ("Yedek pilotta bir kez geri yüklendi; imza anahtarının yedeği kasada; ajan durum dizinleri kalıcı ve yedekli; "
+          "güvenlik duvarı KURULUM §7'deki kadar dar; sürümün SBOM'u kurumun açık yönetimine alındı.")
+
+
+def _item(key: str, label: str, status: str, detail: str, fix: str = "") -> dict[str, str]:
+    return {"key": key, "label": label, "status": status, "detail": detail, "fix": fix if status != "ok" else ""}
+
+
+def checklist(conn: Any, s: Any, *, signing_key: Any, signing_retired: tuple | list, channels: Any,
+              breached: bool, eyes_ok: bool) -> list[dict[str, str]]:
+    """Üretim kontrol listesi (YOL_HARITASI §2): orkestratörün kendi verisinden ve ayarından türetilir.
+
+    Durum: ``ok`` tamam, ``missing`` eksik, ``manual`` orkestratörün göremediği ve elle doğrulanan.
+    """
+    out = []
+    https = str(s.public_url).startswith("https://")
+    out.append(_item("mode", "Üretim kipi ve HTTPS adresi", "ok" if not s.development and https else "missing",
+                     f"Kip: {s.mode}; adres {'https' if https else 'https değil'}.",
+                     "ORC_MODE=production ve ORC_PUBLIC_URL=https://… (KURULUM §3)."))
+    out.append(_item("people", "Dört göz işliyor, hesap uyarısı yok", "ok" if eyes_ok else "missing",
+                     "Bütün talepler gerçek kişilerle onaylanabiliyor." if eyes_ok else "Yukarıdaki satırlara bakın.",
+                     "Yukarıdaki \"Ne yapmalı\" önerilerini uygulayın."))
+    demos = [r["username"] for r in conn.execute("SELECT username FROM orc.user_account WHERE is_demo AND NOT disabled")]
+    demo_ok = not s.allow_demo and not demos
+    out.append(_item("demo", "Demo hesaplar kapalı", "ok" if demo_ok else "missing",
+                     ("Demo hesap yok ya da kapalı." if demo_ok else
+                      "; ".join(x for x in ("ORC_ALLOW_DEMO açık" if s.allow_demo else "",
+                                            f"etkin demo hesap: {', '.join(demos)}" if demos else "") if x) + "."),
+                     "ORC_ALLOW_DEMO=0 ve Yönetim → Kullanıcılar → Kapat."))
+    weak = [f"{r['app_name']} ({r['env_name']}): {r['sslmode']}" for r in conn.execute(
+        "SELECT a.name AS app_name, e.name AS env_name, i.sslmode FROM orc.app_instance i JOIN orc.app a ON a.key = i.app "
+        "JOIN orc.environment e ON e.key = i.env WHERE i.sslmode <> 'verify-full' ORDER BY a.name, e.sort")]
+    out.append(_item("fdw_tls", "FDW bağlantılarında sunucu sertifikası doğrulanıyor (verify-full)",
+                     "missing" if weak else "ok", "; ".join(weak) + "." if weak else "Bütün veritabanı kayıtları verify-full.",
+                     "Uygulamalar → veritabanı kaydı: sslmode verify-full (DBA sertifikayı kurum CA'sıyla imzalar)."))
+    note = db_transport_note(s.database_url)
+    out.append(_item("db_tls", "Orkestratörün veritabanı bağlantısı", "manual" if note else "ok",
+                     note or "Yerel ya da verify-full.", "Ayrı sunucuda sslmode=verify-full (KURULUM §3)."))
+    if signing_key is None:
+        out.append(_item("signing", "İmza anahtarı tanımlı ve yenilemesi denendi", "missing", "İmza anahtarı yok.",
+                         "esm-orchestrator keygen ve ORC_SIGNING_KEY_FILE (KURULUM §3)."))
+    else:
+        out.append(_item("signing", "İmza anahtarı tanımlı ve yenilemesi denendi", "ok" if signing_retired else "manual",
+                         "En az bir yenileme yapılmış (emekli anahtar var)." if signing_retired else
+                         "Anahtar tanımlı; emekli anahtar yok, yenileme denenmemiş görünüyor.",
+                         "Pilotta bir kez yenileyin (KURULUM §9); on dakikalık iştir."))
+    out.append(_item("breached", "Sızmış parola listesi yerinde", "ok" if breached else "missing",
+                     "Liste yüklü." if breached else "Liste yok; yeni parolalar sızıntılara karşı denetlenmiyor.",
+                     "ORC_BREACHED_PASSWORDS_FILE (KURULUM §10)."))
+    configured = channels is not None and (channels.email is not None or channels.webhook is not None)
+    tested = conn.execute("SELECT max(sent_at) AS at FROM orc.notification_outbox WHERE kind = 'test' AND status = 'sent'"
+                          ).fetchone()["at"]
+    out.append(_item("notify", "Bildirim kanalı bağlı ve deneme bildirimi geçti",
+                     "ok" if configured and tested else "missing",
+                     ("Kanal yok; bildirimler yalnız panelde." if not configured else
+                      "Deneme bildirimi gönderilmemiş ya da ulaşmamış." if not tested else
+                      f"Son başarılı deneme: {tested:%d.%m.%Y}."),
+                     "Kanalı ayarlayın (KURULUM §10), sonra Yönetim → Bildirim kanalları → Deneme bildirimi."))
+    ag = conn.execute("SELECT count(*) FILTER (WHERE status = 'active' AND last_seen_at > now() - interval '20 minutes') "
+                      "AS online, count(*) FILTER (WHERE status <> 'revoked') AS total FROM orc.agent").fetchone()
+    agents_ok = ag["total"] > 0 and ag["online"] == ag["total"]
+    out.append(_item("agents", "Bütün ajanlar bağlı", "ok" if agents_ok else "missing",
+                     f"{ag['online']}/{ag['total']} ajan son 20 dakikada bağlandı." if ag["total"] else "Kayıtlı ajan yok.",
+                     "Ajanlar ekranından bağlanmayanlara bakın; `esm-agent check` (KURULUM §6)."))
+    kvkk = conn.execute("SELECT max(at) AS at FROM orc.audit_event WHERE action = 'audit_exported' "
+                        "AND object_id = 'kisisel-veri'").fetchone()["at"]
+    out.append(_item("kvkk", "KVKK kişisel veri envanteri dışa aktarıldı", "ok" if kvkk else "missing",
+                     f"Son dışa aktarma: {kvkk:%d.%m.%Y}." if kvkk else "Henüz dışa aktarılmadı.",
+                     "Denetim izi → Dışa aktar → Kişisel veri envanteri; veri sorumlusunun envanterine ekleyin."))
+    out.append(_item("manual", "Orkestratörün göremedikleri", "manual", MANUAL, "Canlıdan önce elle doğrulayın."))
+    return out
+
+
+def report(conn: Any, allow_demo: bool, **state: Any) -> dict[str, Any]:
+    """``state`` verilirse (uygulama ya da `check`) üretim kontrol listesi de eklenir."""
     eyes = four_eyes(conn, allow_demo)
     acc = accounts(conn, allow_demo)
-    return {"four_eyes": eyes, "accounts": acc, "ok": not eyes and not acc}
+    out: dict[str, Any] = {"four_eyes": eyes, "accounts": acc, "ok": not eyes and not acc}
+    if state:
+        out["checklist"] = checklist(conn, eyes_ok=out["ok"], **state)
+    return out

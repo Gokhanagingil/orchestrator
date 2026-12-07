@@ -137,19 +137,8 @@ def cmd_audit_verify(_args: argparse.Namespace) -> int:
 
 
 def _db_transport_note(database_url: str) -> str | None:
-    """Bağlantı adresindeki TLS ayarına bakar (adres yazdırılmaz; içinde parola olabilir)."""
-    from psycopg.conninfo import conninfo_to_dict
-    try:
-        info = conninfo_to_dict(database_url)
-    except Exception:  # noqa: BLE001 - biçim hatasını bağlantı denemesi zaten bildirir
-        return None
-    host = str(info.get("host") or "")
-    if not host or host.startswith("/") or host in ("localhost", "127.0.0.1", "::1"):
-        return None
-    if info.get("sslmode") != "verify-full":
-        return (f"Veritabanı bağlantısı sunucu sertifikasını doğrulamıyor (sslmode={info.get('sslmode') or 'prefer'}). "
-                "Ayrı sunucuda sslmode=verify-full önerilir; aynı makinedeki iç ağda (compose) kabul edilebilir.")
-    return None
+    from .services.readiness import db_transport_note
+    return db_transport_note(database_url)
 
 
 def cmd_check(_args: argparse.Namespace) -> int:
@@ -188,8 +177,10 @@ def cmd_check(_args: argparse.Namespace) -> int:
         print("! İmza anahtarı yok (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar uygulamaz.")
     else:
         bad("İmza anahtarı yok (ORC_SIGNING_KEY_FILE): esm-orchestrator keygen --out /yol/signing.key")
+    breached_ok, channels = False, None
     try:
         breached = load_breached(s)
+        breached_ok = breached is not None
         if breached is None:
             print("! Sızmış parola listesi yok (ORC_BREACHED_PASSWORDS_FILE): yeni parolalar bilinen sızıntılara karşı "
                   "denetlenmiyor (ASVS 2.1.7; KURULUM.md §10).")
@@ -198,7 +189,8 @@ def cmd_check(_args: argparse.Namespace) -> int:
     except ConfigError as exc:
         bad(str(exc))
     try:
-        ch = load_channels(s).describe()
+        channels = load_channels(s)
+        ch = channels.describe()
         on = [n for n, k in (("e-posta", "email"), ("webhook", "webhook")) if ch[k]["configured"]]
         print(f"✓ Bildirim kanalları: {', '.join(on)}" if on else
               "! Bildirim kanalı yok: bildirimler yalnız panelde görünür (e-posta/Teams için KURULUM.md §10).")
@@ -241,7 +233,8 @@ def cmd_check(_args: argparse.Namespace) -> int:
                     print(f"✓ Denetim izi sağlam ({chain['count']} kayıt)")
                 else:
                     bad(f"Denetim izi kırık: {chain['broken_at']} numaralı kayıt (esm-orchestrator audit verify)")
-                ready = readiness.report(conn, s.allow_demo)
+                ready = readiness.report(conn, s.allow_demo, s=s, signing_key=keys[0], signing_retired=keys[2],
+                                         channels=channels, breached=breached_ok)
                 for x in ready["accounts"]:
                     print(f"! {x['text']} → {x['fix']}")
                 for x in ready["four_eyes"]:
@@ -249,6 +242,17 @@ def cmd_check(_args: argparse.Namespace) -> int:
                     print(f"! Dört göz: {x['text']}{note} → {x['fix']}")
                 if not ready["four_eyes"]:
                     print("✓ Dört göz bütün uygulamalarda işliyor (demo hesaplar sayılmadan)")
+                items = ready["checklist"]
+                done = sum(x["status"] == "ok" for x in items)
+                print(f"{'✓' if done == len(items) - 1 else '!'} Üretim kontrol listesi: {done}/{len(items) - 1} tamam "
+                      "(Yönetim → Canlıya hazırlık)")
+                # Liste çıkış kodunu değiştirmez (ADR-0024 madde 7); ✗ yalnız `check`'i düşüren satırlardadır.
+                for x in items:
+                    if x["status"] == "missing":
+                        print(f"  - Eksik: {x['label']}: {x['detail']} → {x['fix']}")
+                    elif x["status"] == "manual" and x["key"] != "manual":
+                        print(f"  - Elle: {x['label']}: {x['detail']} → {x['fix']}")
+                print(f"  Elle doğrulanır: {readiness.MANUAL}")
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
         return 2
