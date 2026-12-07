@@ -513,3 +513,26 @@ def test_production_checklist_all_done(env):
                              channels=SimpleNamespace(email=None, webhook=object()), breached=True)
     assert r["ok"] and r["four_eyes"] == [] and r["accounts"] == []
     assert [x["key"] for x in r["checklist"] if x["status"] != "ok"] == ["manual"]
+
+
+def test_worker_heartbeat_in_panel_and_login_warning(env):
+    """İşçinin son turu başarısızsa yönetici girişte görür; Bildirim kanalları bölümü son turu gösterir (ADR-0025)."""
+    c = client(env)
+    login(c, "yonetici", ADMIN_PW)
+    w = c.get("/api/notify/status").json()["worker"]
+    assert w == {"state": "never", "ago": None,
+                 "problem": "Arka plan işçisi henüz bir tur tamamlamadı (sunucu yeni açıldıysa olağandır)."}
+    assert not any("işçi" in x for x in c.get("/api/session").json().get("warnings", []))
+    with psycopg.connect(env["url"]) as conn:
+        conn.execute("INSERT INTO orc.worker_heartbeat (name, last_ok_at, last_error_at, last_error) VALUES "
+                     "('notify', now() - interval '40 minutes', now(), 'OperationalError')")
+        conn.commit()
+    w = c.get("/api/notify/status").json()["worker"]
+    assert w["state"] == "failing" and w["ago"] == "40 dk"
+    text = ("Arka plan işçisinin son turu başarısız (OperationalError; son başarılı tur 40 dk önce): öneriler ve "
+            "bildirimler güncellenmiyor.")
+    assert w["problem"] == text
+    assert c.get("/api/session").json()["warnings"][0] == f"{text} Ayrıntı: Yönetim → Bildirim kanalları."
+    login(c, "demo.onayci", DEMO_PW)                    # güvenlik onaylayıcısı da uyarıları görür; durum yalnız yöneticiye
+    assert c.get("/api/session").json()["warnings"][0].startswith("Arka plan işçisinin son turu başarısız")
+    assert c.get("/api/notify/status").status_code == 403

@@ -1,7 +1,7 @@
 // Görünümler (2): katalog, bağlantılar, bağlantı sihirbazı, talepler, onay kutusu, denetim izi, yönetim.
 import {
   api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, confirmDialog, hasRole, owns,
-  kv, link, lower, loading, download, copyButton,
+  kv, link, lower, loading, download, copyButton, rich,
 } from './lib.js';
 import { notifySection } from './views-c.js';
 
@@ -665,7 +665,7 @@ async function readinessSection(box) {
   const r = await api('GET', '/api/readiness');
   const item = (kind, label, x) => h('li', {}, badge(kind, label), ' ', x.text,
     x.demo_note ? h('div', { class: 'small muted' }, x.demo_note) : null,
-    h('div', { class: 'small' }, h('strong', {}, 'Ne yapmalı: '), x.fix));
+    h('div', { class: 'small' }, h('strong', {}, 'Ne yapmalı: '), rich(x.fix)));
   mount(box, section('Canlıya hazırlık',
     h('p', { class: 'small muted' }, 'Bugünkü kişiler ve onay politikasıyla her talebin onaylanabildiği denetlenir. Demo hesaplar sayılmaz; canlıda kapalıdır.'),
     r.ok ? h('p', { class: 'notice ok', role: 'status' }, 'Dört göz bütün uygulamalarda işliyor; hesap uyarısı yok.')
@@ -680,7 +680,7 @@ function checklistTable(items) {
   const done = counted.filter((x) => x.status === 'ok').length;
   return [h('h3', {}, `Üretim kontrol listesi: ${done}/${counted.length} tamam`),
     table([{ label: 'Madde', key: 'label' }, { label: 'Durum', render: (x) => badge(...CHECK_STATUS[x.status]) },
-      { label: 'Açıklama', render: (x) => h('div', {}, x.detail, x.fix ? h('div', { class: 'small muted' }, x.fix) : null) }], items)];
+      { label: 'Açıklama', render: (x) => h('div', {}, rich(x.detail), x.fix ? h('div', { class: 'small muted' }, rich(x.fix)) : null) }], items)];
 }
 
 // İmza anahtarı yenileme (ADR-0013): panel yalnız gösterir; anahtar sunucu ayarından değişir (KURULUM.md).

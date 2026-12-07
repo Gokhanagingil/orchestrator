@@ -39,7 +39,7 @@ def _session_view(ctx_conn: Any, username: str, token: str, s: Any) -> dict[str,
     out = {"user": me, "csrf": sessions.csrf_for(token), "mode": s.mode,
            "idle_minutes": s.session_idle_minutes, "version": __version__}
     if "admin" in me["roles"] or "security_approver" in me["roles"]:
-        out["warnings"] = identity.warnings(ctx_conn, s.allow_demo)
+        out["warnings"] = identity.warnings(ctx_conn, s.allow_demo, s.notify_interval_seconds)
     return out
 
 

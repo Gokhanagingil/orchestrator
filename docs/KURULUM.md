@@ -127,7 +127,9 @@ docker compose run --rm --no-deps orchestrator check
 
 Çıkış kodu 0 ise hazırdır, 1 ise eksik vardır (✗ satırları), 2 ise orkestratör açılamaz. Denetlenenler: ayarlar, imza
 anahtarı ve izinleri, veritabanı bağlantısının TLS'i, veritabanı rolünün süper kullanıcı olup olmadığı, göçler,
-yönetici, güvenlik onaylayıcısı, denetim zinciri ve demo hesabı. Compose'ta "sertifika doğrulanmıyor" uyarısı beklenir:
+yönetici, güvenlik onaylayıcısı, denetim zinciri ve demo hesabı. Sonda işletim satırları gelir: arka plan işçisi, açık
+öneriler, bildirim kanalı. `!!` kritik ve `!` uyarı satırları çıkış kodunu değiştirmez. İzleme sistemine bağlamak için
+§9, "İzleme". Compose'ta "sertifika doğrulanmıyor" uyarısı beklenir:
 veritabanı aynı makinededir ve yalnız iç ağdadır.
 
 `check`'in sonunda **üretim kontrol listesi** özetlenir (`! Üretim kontrol listesi: N/10 tamam`, altında `- Eksik:` ve
@@ -648,9 +650,59 @@ işletim sistemi paketleri yoktur. Kurumun açık yönetimi aracı (Dependency-T
 hesap kilidi, bildirim türetme ve gönderimi örnekler arasında ortaktır (ADR-0014, ADR-0016). Yük dengeleyicide yapışkan
 oturum gerekmez: oturum veritabanındadır.
 
-**İzleme.** `GET /api/health` (veritabanı dahil) yük dengeleyici ve izleme sistemi içindir. Panelde **Genel bakış**
-sorunlu bağlantıları ve kritik önerileri, **Ajanlar** ekranı son görülme zamanını gösterir. Günlüklerde parola, belirteç
-ve bağlantı adresi yoktur.
+**İzleme (ADR-0025).** İki katman vardır:
+
+- **Yaşam yoklaması:** `GET /api/health`. Süreç ayakta ve veritabanına ulaşıyor. Yük dengeleyici ve Docker'ın sağlık
+  denetimi içindir.
+- **Durum:** `esm-orchestrator check --json`. İzleme sistemi bunu orkestratör sunucusunda, 5 dakikada bir çalıştırır.
+  Yeni bir ağ ucu açılmaz. Komut yalnız okur.
+
+```bash
+docker compose exec -T orchestrator esm-orchestrator check --json
+```
+
+Kurumsal kurulumda (§3) aynı ayar dosyasıyla, `esm` kullanıcısı olarak:
+
+```bash
+sudo systemd-run --quiet --wait --collect --pipe -p User=esm -p EnvironmentFile=/etc/esm-orchestrator/orchestrator.env /opt/esm-orchestrator/bin/esm-orchestrator check --json
+```
+
+İzleme ajanına `sudoers`'ta yalnız bu komut için izin verin. Ayarlar komut satırına yazılmaz, süreç listesinde görünmez.
+
+Çıktıda bakılacak alanlar:
+
+| Alan | Anlamı | Önerilen kural |
+| --- | --- | --- |
+| `status` | `ok`, `warning` ya da `critical` | `critical` → nöbetçiye; `warning` → iş saatinde |
+| `exit_code` | Kurulumun hazırlığı: 0 hazır, 1 eksik (✗), 2 açılamaz | 2 → nöbetçiye (orkestratör veritabanına ulaşamıyor) |
+| `items[].key` | Satırın anahtarı: `worker`, `suggestion_critical`, `channel_webhook`, `audit`, `checklist` … | Ayrı ayrı tetik gerekiyorsa |
+| `operations` | Sayılar: işçinin yaşı, açık kritik/uyarı önerisi, kanal başına bekleyen ve ölü ileti, bağlı ajan | Grafik için |
+
+İşletim satırları (`!!` kritik, `!` uyarı) çıkış kodunu değiştirmez: bir bağlantının düşmesi kurulumu "eksik" yapmaz.
+Kritik satırlar şunlardır:
+
+- açık kritik öneri (bağlantı sağlığı, ajan, belirteç ya da sertifika süresi, kırıcı değişiklik, sahipsiz bağlantı);
+- arka plan işçisinin son turunun başarısız olması;
+- işçinin eşikten uzun süre tur tamamlamaması (aralığın üç katı, en az 10 dakika; işçi kapalıysa 15 dakika).
+
+Bildirim kanalı bozulursa (`channel_*` uyarısı) e-posta ve Teams iletileri gitmez. İzleme ikinci kanaldır.
+
+Bir uyarıyı izlemede susturmanın yolu, öneriyi panelde gerekçeyle kapatmaktır. Kapatma denetim izinde kalır.
+
+Örnek: Zabbix ajanı.
+
+```text
+UserParameter=esm.orchestrator.check,docker compose -f /opt/esm/deploy/compose.yaml exec -T orchestrator esm-orchestrator check --json
+```
+
+Öğenin ön işlemesinde JSONPath `$.status` ve `$.operations.suggestions.critical` kullanılır.
+
+Çıktıda parola, belirteç, anahtar, öneri metni ve sütun adı yoktur. Öneri türü ve uygulama adı, ilk kurulum uyarılarında
+da kullanıcı adları vardır. Çıktıyı yalnız platform ekibinin izleme alanında tutun.
+
+Panelde **Genel bakış** sorunlu bağlantıları ve kritik önerileri gösterir. **Ajanlar** ekranı son görülme zamanını,
+**Yönetim → Bildirim kanalları** arka plan işçisinin son başarılı turunu gösterir. Günlüklerde parola, belirteç ve
+bağlantı adresi yoktur.
 
 ---
 
@@ -784,6 +836,8 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Sözleşmede sütunun kaynağı "önceki sınıf korunuyor"; üretici daha düşük sınıf bildiriyor | Kişisel ya da kısıtlı sınıftan düşüş güvenlik onayı bekliyor ya da reddedildi (ADR-0022) | **Onay kutusu → Veri sınıfı düşürmeleri** (güvenlik onaylayıcısı); reddedildiyse beyanı üretici sahibiyle konuşun. Onaylanana kadar eski sınıf geçerlidir |
 | Veri sınıfını düşürünce "onaya gönderildi" çıkıyor, sınıf değişmiyor | Kişisel ya da kısıtlı sınıftan düşürme dört gözlüdür | Öneren dışında bir güvenlik onaylayıcısı karar verir; öneren geri çekebilir |
 | Yönetimde "Dört göz tıkalı" satırı; girişte "Dört göz N durumda tıkalı" uyarısı | Bazı talepleri bugünkü kişilerle kimse onaylayamaz: uygulamanın sahibi yok, tek sahip kendi talebini açıyor ve güvenlik onaylayıcısı yok, ya da tek güvenlik onaylayıcısı kendi talebini açıyor. Demo hesaplar sayılmaz | Satırdaki **Ne yapmalı** önerisini uygulayın (sahip ya da onaylayıcı atayın). `check` aynı satırları gösterir |
+| `check`: "!! Arka plan işçisinin son turu başarısız (…)"; girişte aynı uyarı | Öneri motoru ya da bildirim turu hata veriyor (parantezdeki hata türü). Öneriler ve bildirimler güncellenmiyor | Orkestratör günlüğünde "Bildirim turu tamamlanamadı" satırına bakın; çoğunlukla veritabanı bağlantısı ya da kanal ayarıdır. Düzelince bir sonraki turda uyarı kendiliğinden kalkar |
+| `check`: "!! Arka plan işçisi N dk tur tamamlamadı" | Sunucu kapalı ya da asılı; işçi kapalıysa (`ORC_NOTIFY_INTERVAL_SECONDS=0`) `notify run` zamanlayıcısı çalışmıyor | `docker compose ps`, sunucu günlüğü; zamanlayıcı kullanılıyorsa `systemctl list-timers` |
 | `check`: "! Üretim kontrol listesi: N/10 tamam" | Orkestratörün kendi verisinden görebildiği canlı maddelerinden biri eksik (kip, demo hesap, `sslmode`, anahtar yenilemesi, bildirim denemesi, ajanlar, KVKK dışa aktarımı) | Altındaki `- Eksik:` satırının okla gösterdiği işi yapın; liste bir sonraki `check`'te ve panelde kendiliğinden güncellenir |
 | Sahibin verdiği sınıf kendiliğinden kalktı; sütunda "sahip kararı (…) kalktı: kaynak daha sıkı sınıf bildirdi" | Üretici sütunu, sahibin karar verdiği andakinden daha sıkı beyan etti ya da tahmin sıkılaştı (ADR-0023) | Bu bilinçli bir sıkılaştırmadır; denetim izinde "Sahip kararı kalktı" kaydı vardır. Yeniden düşürmek gerekiyorsa sahibe ve güvenlik onaylayıcısına gerekçeyle sorun; düşüş dört gözlüdür |
 

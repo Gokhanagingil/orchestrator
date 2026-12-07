@@ -169,6 +169,14 @@ export function code(text) {
   return h('pre', { class: 'code' }, text);
 }
 
+// Sunucu metnindeki `komut` parçaları satır içi kod olarak gösterilir. Metin HTML olarak yorumlanmaz: parçalar
+// textContent ile eklenir. Ters tırnaklar eşleşmiyorsa metin olduğu gibi kalır.
+export function rich(text) {
+  const parts = String(text ?? '').split('`');
+  if (parts.length < 3 || parts.length % 2 === 0) return text;
+  return parts.map((p, i) => (i % 2 ? h('code', {}, p) : p)).filter((p) => p !== '');
+}
+
 export function copyButton(text, label = 'Kopyala') {
   return h('button', { type: 'button', onclick: async (e) => {
     try { await navigator.clipboard.writeText(text); toast('Panoya kopyalandı.'); } catch { toast('Kopyalanamadı; metni seçip kopyalayın.', true); }

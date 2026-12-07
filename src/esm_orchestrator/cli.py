@@ -9,6 +9,7 @@ import getpass
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -141,123 +142,176 @@ def _db_transport_note(database_url: str) -> str | None:
     return db_transport_note(database_url)
 
 
-def cmd_check(_args: argparse.Namespace) -> int:
+class _Report:
+    """`check` satırları. Metin: ✓ tamam, ! uyarı, !! kritik (işletim), ✗ eksik (çıkış kodu 1). ``--json``: aynı satırlar
+    anahtarıyla, izleme sistemi için (ADR-0025). Satırın metni iki biçimde de aynıdır."""
+    MARK = {"ok": "✓", "warning": "!", "critical": "!!", "fail": "✗"}
+
+    def __init__(self, as_json: bool) -> None:
+        self.as_json = as_json
+        self.items: list[dict[str, Any]] = []
+
+    def add(self, key: str, level: str, text: str, detail: list[str] | None = None) -> None:
+        item: dict[str, Any] = {"key": key, "level": level, "text": text}
+        if detail:
+            item["detail"] = detail
+        self.items.append(item)
+        if not self.as_json:
+            print(f"{self.MARK[level]} {text}")
+            for d in detail or []:
+                print(f"  {d}")
+
+    def count(self, level: str) -> int:
+        return sum(x["level"] == level for x in self.items)
+
+    def finish(self, code: int, s: Any = None, extra: dict[str, Any] | None = None) -> int:
+        crit, warn = self.count("critical"), self.count("warning")
+        if self.as_json:
+            status = "critical" if code or crit else "warning" if warn else "ok"
+            print(json.dumps({"version": __version__, "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                              "mode": getattr(s, "mode", None), "status": status, "exit_code": code,
+                              "counts": {"fail": self.count("fail"), "critical": crit, "warning": warn},
+                              "items": self.items, **(extra or {})}, ensure_ascii=False, indent=2))
+        elif code == 2:
+            pass
+        elif code:
+            print(f"{self.count('fail')} eksik var; yukarıdaki ✗ satırlarını giderin.")
+        else:
+            print("Hazır." + (f" İşletimde {crit} kritik durum var (!! satırları)." if crit else ""))
+        return code
+
+
+def cmd_check(args: argparse.Namespace) -> int:
     """Hazırlık denetimi (kurulumdan sonra ve her güncellemede): ayarlar, imza anahtarı, veritabanı, göçler, yönetici,
-    denetim izi ve kurulum uyarıları. Çıkış kodu: 0 hazır, 1 eksik var, 2 açılamaz."""
-    from . import audit
+    denetim izi, kurulum uyarıları ve işletim (işçi, öneriler, bildirim kanalı). Çıkış kodu: 0 hazır, 1 eksik var,
+    2 açılamaz. İşletim satırları çıkış kodunu değiştirmez; izleme sistemi ``--json`` çıktısının ``status`` alanına bakar
+    (ADR-0025)."""
     from .config import ConfigError, load_breached, load_channels, load_signing_keys
     from .core import signing
-    from .services import agents, readiness
     from .store import migrate
-    problems = 0
-
-    def bad(text: str) -> None:
-        nonlocal problems
-        problems += 1
-        print(f"✗ {text}")
-
+    out = _Report(bool(getattr(args, "json", False)))
     try:
         s = _settings()
-        print(f"✓ Ayarlar okundu (kip: {s.mode}, adres: {s.public_url})")
+        out.add("settings", "ok", f"Ayarlar okundu (kip: {s.mode}, adres: {s.public_url})")
     except Exception as exc:  # noqa: BLE001
-        print(f"✗ Ayarlar: {exc}")
-        return 2
+        out.add("settings", "fail", f"Ayarlar: {exc}")
+        return out.finish(2)
     keys: tuple = (None, None, ())
     if s.signing_key_file:
         try:
             keys = load_signing_keys(s)
-            print(f"✓ Plan imza anahtarı (parmak izi {signing.key_fingerprint(keys[0])}; ajan ayarındakiyle aynı olmalı)")
+            detail = []
             if keys[1] is not None:
-                print(f"  Sıradaki anahtar duyuruluyor: {signing.key_fingerprint(keys[1])}")
+                detail.append(f"Sıradaki anahtar duyuruluyor: {signing.key_fingerprint(keys[1])}")
             if keys[2]:
-                print(f"  Emekli anahtarlar: {', '.join(keys[2])}")
+                detail.append(f"Emekli anahtarlar: {', '.join(keys[2])}")
+            out.add("signing_key", "ok", f"Plan imza anahtarı (parmak izi {signing.key_fingerprint(keys[0])}; ajan "
+                    "ayarındakiyle aynı olmalı)", detail)
         except ConfigError as exc:
-            bad(f"İmza anahtarı: {exc}")
+            out.add("signing_key", "fail", f"İmza anahtarı: {exc}")
     elif s.development:
-        print("! İmza anahtarı yok (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar uygulamaz.")
+        out.add("signing_key", "warning", "İmza anahtarı yok (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar "
+                "uygulamaz.")
     else:
-        bad("İmza anahtarı yok (ORC_SIGNING_KEY_FILE): esm-orchestrator keygen --out /yol/signing.key")
+        out.add("signing_key", "fail", "İmza anahtarı yok (ORC_SIGNING_KEY_FILE): esm-orchestrator keygen --out "
+                "/yol/signing.key")
     breached_ok, channels = False, None
     try:
         breached = load_breached(s)
         breached_ok = breached is not None
         if breached is None:
-            print("! Sızmış parola listesi yok (ORC_BREACHED_PASSWORDS_FILE): yeni parolalar bilinen sızıntılara karşı "
-                  "denetlenmiyor (ASVS 2.1.7; KURULUM.md §10).")
+            out.add("breached", "warning", "Sızmış parola listesi yok (ORC_BREACHED_PASSWORDS_FILE): yeni parolalar "
+                    "bilinen sızıntılara karşı denetlenmiyor (ASVS 2.1.7; KURULUM.md §10).")
         else:
-            print(f"✓ Sızmış parola listesi ({breached.size // 1_000_000} MB, dış servise istek yok)")
+            out.add("breached", "ok", f"Sızmış parola listesi ({breached.size // 1_000_000} MB, dış servise istek yok)")
     except ConfigError as exc:
-        bad(str(exc))
+        out.add("breached", "fail", str(exc))
     try:
         channels = load_channels(s)
         ch = channels.describe()
         on = [n for n, k in (("e-posta", "email"), ("webhook", "webhook")) if ch[k]["configured"]]
-        print(f"✓ Bildirim kanalları: {', '.join(on)}" if on else
-              "! Bildirim kanalı yok: bildirimler yalnız panelde görünür (e-posta/Teams için KURULUM.md §10).")
+        if on:
+            out.add("channels", "ok", f"Bildirim kanalları: {', '.join(on)}")
+        else:
+            out.add("channels", "warning", "Bildirim kanalı yok: bildirimler yalnız panelde görünür (e-posta/Teams için "
+                    "KURULUM.md §10).")
         if not s.notify_interval_seconds:
-            print("! Bildirim işçisi kapalı (ORC_NOTIFY_INTERVAL_SECONDS=0): esm-orchestrator notify run zamanlayıcıyla "
-                  "çalışmalı.")
+            out.add("notify_worker", "warning", "Bildirim işçisi kapalı (ORC_NOTIFY_INTERVAL_SECONDS=0): "
+                    "esm-orchestrator notify run zamanlayıcıyla çalışmalı.")
     except ConfigError as exc:
-        bad(f"Bildirim kanalı: {exc}")
+        out.add("channels", "fail", f"Bildirim kanalı: {exc}")
     if s.allow_demo and not s.development:
-        print("! ORC_ALLOW_DEMO açık: üretim kipinde demo hesapları giriş yapabilir. Canlıdan önce kapatın.")
+        out.add("allow_demo", "warning", "ORC_ALLOW_DEMO açık: üretim kipinde demo hesapları giriş yapabilir. Canlıdan "
+                "önce kapatın.")
     note = _db_transport_note(s.database_url)
     if note:
-        print(f"! {note}")
+        out.add("db_tls", "warning", note)
+    extra: dict[str, Any] = {}
     try:
         with _connect() as conn:
             st = migrate.status(conn)
             if conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()["rolsuper"]:
-                print("! Orkestratörün veritabanı rolü süper kullanıcı. Yalnız kendi veritabanının sahibi olan bir rol "
-                      "yeterli (en az yetki).")
+                out.add("db_role", "warning", "Orkestratörün veritabanı rolü süper kullanıcı. Yalnız kendi veritabanının "
+                        "sahibi olan bir rol yeterli (en az yetki).")
             if st["pending"]:
-                bad(f"Bekleyen göç: {', '.join(st['pending'])} (esm-orchestrator migrate)")
+                out.add("migrations", "fail", f"Bekleyen göç: {', '.join(st['pending'])} (esm-orchestrator migrate)")
             else:
-                print("✓ Veritabanı şeması güncel")
-                admins = conn.execute("SELECT count(*) AS n FROM orc.user_role WHERE role = 'admin'").fetchone()["n"]
-                if not admins:
-                    bad("Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
-                if keys[1] is not None or keys[2]:
-                    r = agents.key_rollout(conn, signing.key_fingerprint(keys[0]),
-                                           signing.key_fingerprint(keys[1]) if keys[1] is not None else None, keys[2])
-                    done = r["active"] - r["waiting"]
-                    if r["stage"] == "announcing":
-                        print(f"{'✓' if r['ready'] else '!'} Anahtar yenileme: {done}/{r['active']} bağlı ajan sıradaki "
-                              "anahtarı aldı" + (" — anahtar değiştirilebilir (KURULUM.md §9, 3. adım)"
-                                                 if r["ready"] else ""))
-                    else:
-                        print(f"{'✓' if r['ready'] else '!'} Anahtar yenileme: {done}/{r['active']} bağlı ajan emekli "
-                              "anahtarı bıraktı")
-                chain = audit.verify(conn)
-                if chain["ok"]:
-                    print(f"✓ Denetim izi sağlam ({chain['count']} kayıt)")
-                else:
-                    bad(f"Denetim izi kırık: {chain['broken_at']} numaralı kayıt (esm-orchestrator audit verify)")
-                ready = readiness.report(conn, s.allow_demo, s=s, signing_key=keys[0], signing_retired=keys[2],
-                                         channels=channels, breached=breached_ok)
-                for x in ready["accounts"]:
-                    print(f"! {x['text']} → {x['fix']}")
-                for x in ready["four_eyes"]:
-                    note = f" {x['demo_note']}" if x["demo_note"] else ""
-                    print(f"! Dört göz: {x['text']}{note} → {x['fix']}")
-                if not ready["four_eyes"]:
-                    print("✓ Dört göz bütün uygulamalarda işliyor (demo hesaplar sayılmadan)")
-                items = ready["checklist"]
-                done = sum(x["status"] == "ok" for x in items)
-                print(f"{'✓' if done == len(items) - 1 else '!'} Üretim kontrol listesi: {done}/{len(items) - 1} tamam "
-                      "(Yönetim → Canlıya hazırlık)")
-                # Liste çıkış kodunu değiştirmez (ADR-0024 madde 7); ✗ yalnız `check`'i düşüren satırlardadır.
-                for x in items:
-                    if x["status"] == "missing":
-                        print(f"  - Eksik: {x['label']}: {x['detail']} → {x['fix']}")
-                    elif x["status"] == "manual" and x["key"] != "manual":
-                        print(f"  - Elle: {x['label']}: {x['detail']} → {x['fix']}")
-                print(f"  Elle doğrulanır: {readiness.MANUAL}")
+                out.add("migrations", "ok", "Veritabanı şeması güncel")
+                _check_state(conn, out, s, keys, channels, breached_ok, extra)
     except Exception as exc:  # noqa: BLE001
-        print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
-        return 2
-    print("Hazır." if not problems else f"{problems} eksik var; yukarıdaki ✗ satırlarını giderin.")
-    return 1 if problems else 0
+        out.add("database", "fail", f"Veritabanına bağlanılamadı: {type(exc).__name__}")
+        return out.finish(2, s)
+    return out.finish(1 if out.count("fail") else 0, s, extra)
+
+
+def _check_state(conn: Any, out: _Report, s: Any, keys: tuple, channels: Any, breached_ok: bool,
+                 extra: dict[str, Any]) -> None:
+    """`check`'in veritabanı durumuna bakan kısmı (şema güncelse)."""
+    from . import audit
+    from .core import signing
+    from .services import agents, monitor, readiness
+    admins = conn.execute("SELECT count(*) AS n FROM orc.user_role WHERE role = 'admin'").fetchone()["n"]
+    if not admins:
+        out.add("admin", "fail", "Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
+    if keys[1] is not None or keys[2]:
+        r = agents.key_rollout(conn, signing.key_fingerprint(keys[0]),
+                               signing.key_fingerprint(keys[1]) if keys[1] is not None else None, keys[2])
+        done = r["active"] - r["waiting"]
+        level = "ok" if r["ready"] else "warning"
+        if r["stage"] == "announcing":
+            out.add("key_rollout", level, f"Anahtar yenileme: {done}/{r['active']} bağlı ajan sıradaki anahtarı aldı"
+                    + (" — anahtar değiştirilebilir (KURULUM.md §9, 3. adım)" if r["ready"] else ""))
+        else:
+            out.add("key_rollout", level, f"Anahtar yenileme: {done}/{r['active']} bağlı ajan emekli anahtarı bıraktı")
+    chain = audit.verify(conn)
+    if chain["ok"]:
+        out.add("audit", "ok", f"Denetim izi sağlam ({chain['count']} kayıt)")
+    else:
+        out.add("audit", "fail", f"Denetim izi kırık: {chain['broken_at']} numaralı kayıt (esm-orchestrator audit verify)")
+    ready = readiness.report(conn, s.allow_demo, s=s, signing_key=keys[0], signing_retired=keys[2],
+                             channels=channels, breached=breached_ok)
+    for x in ready["accounts"]:
+        out.add(f"account_{x['kind']}", "warning", f"{x['text']} → {x['fix']}")
+    for x in ready["four_eyes"]:
+        note = f" {x['demo_note']}" if x["demo_note"] else ""
+        out.add("four_eyes", "warning", f"Dört göz: {x['text']}{note} → {x['fix']}")
+    if not ready["four_eyes"]:
+        out.add("four_eyes", "ok", "Dört göz bütün uygulamalarda işliyor (demo hesaplar sayılmadan)")
+    items = ready["checklist"]
+    done = sum(x["status"] == "ok" for x in items)
+    # Liste çıkış kodunu değiştirmez (ADR-0024 madde 7); ✗ yalnız `check`'i düşüren satırlardadır.
+    detail = [f"- {'Eksik' if x['status'] == 'missing' else 'Elle'}: {x['label']}: {x['detail']} → {x['fix']}"
+              for x in items if x["status"] == "missing" or (x["status"] == "manual" and x["key"] != "manual")]
+    detail.append(f"Elle doğrulanır: {readiness.MANUAL}")
+    out.add("checklist", "ok" if done == len(items) - 1 else "warning",
+            f"Üretim kontrol listesi: {done}/{len(items) - 1} tamam (Yönetim → Canlıya hazırlık)", detail)
+    extra["checklist"] = {"done": done, "total": len(items) - 1,
+                          "missing": [x["key"] for x in items if x["status"] == "missing"],
+                          "manual": [x["key"] for x in items if x["status"] == "manual"]}
+    ops = monitor.operations(conn, s.notify_interval_seconds, channels)
+    for x in ops["lines"]:
+        out.add(x["key"], x["level"], x["text"])
+    extra["operations"] = ops["numbers"]
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -312,7 +366,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="veritabanı göçlerini uygula").set_defaults(fn=cmd_migrate)
-    sub.add_parser("check", help="hazırlık denetimi").set_defaults(fn=cmd_check)
+    chk = sub.add_parser("check", help="hazırlık denetimi ve işletim durumu")
+    chk.add_argument("--json", action="store_true", help="izleme sistemi için makinece okunur çıktı (ADR-0025)")
+    chk.set_defaults(fn=cmd_check)
     nt = sub.add_parser("notify", help="bildirimler").add_subparsers(dest="ncmd", required=True)
     nt.add_parser("run", help="bir bildirim turu (işçi kapalıysa zamanlayıcıyla)").set_defaults(fn=cmd_notify_run)
 

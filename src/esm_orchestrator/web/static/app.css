@@ -74,6 +74,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover { background: var(--info-bg
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); }
 .badge.mute { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+:not(pre) > code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; background: var(--info-bg); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
 .notice { border-left: 4px solid var(--info); background: var(--info-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
 .notice.warn { border-color: var(--warn); background: var(--warn-bg); }
 .notice.bad { border-color: var(--bad); background: var(--bad-bg); }

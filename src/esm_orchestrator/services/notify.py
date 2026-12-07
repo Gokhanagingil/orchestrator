@@ -270,18 +270,105 @@ def key_fingerprints(settings: Any) -> tuple[str, str | None, tuple[str, ...]] |
 
 
 def run_once(pool: Any, settings: Any, channels: Channels) -> dict[str, Any]:
-    """Arka plan işçisinin bir turu (ve ``esm-orchestrator notify run``): önerileri ve bildirimleri günceller, gönderir."""
+    """Arka plan işçisinin bir turu (ve ``esm-orchestrator notify run``): önerileri ve bildirimleri günceller, gönderir.
+
+    Turun sonucu ``orc.worker_heartbeat`` tablosuna yazılır (ADR-0025): başarı turun sonunda aynı işlemde, hata ayrı bir
+    bağlantıyla ve yalnız hata türünün adıyla. Hata yine yükseltilir; çağıran (işçi ya da komut) kendi işini yapar.
+    """
     keys = key_fingerprints(settings)
-    with pool.connection() as conn:
-        insights.refresh(conn, allow_demo=settings.allow_demo, production=not settings.development)
-        conn.commit()
-        result: dict[str, Any] = refresh(conn, email=channels.email is not None, webhook=channels.webhook is not None,
-                                         keys=keys)
-        conn.commit()
-        result.update(deliver(conn, channels, settings.public_url))
-        result["rate_limit_purged"] = ratelimit.purge(conn)
-        conn.commit()
+    try:
+        with pool.connection() as conn:
+            insights.refresh(conn, allow_demo=settings.allow_demo, production=not settings.development)
+            conn.commit()
+            result: dict[str, Any] = refresh(conn, email=channels.email is not None,
+                                             webhook=channels.webhook is not None, keys=keys)
+            conn.commit()
+            result.update(deliver(conn, channels, settings.public_url))
+            result["rate_limit_purged"] = ratelimit.purge(conn)
+            conn.execute("INSERT INTO orc.worker_heartbeat (name, last_ok_at) VALUES ('notify', now()) "
+                         "ON CONFLICT (name) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at")
+            conn.commit()
+    except Exception as exc:
+        _record_failure(pool, type(exc).__name__)
+        raise
     return result
+
+
+def _record_failure(pool: Any, error: str) -> None:
+    """Başarısız turu yazar; veritabanına ulaşılamıyorsa yazamaz (o durumda `check` de bağlanamaz ve 2 döner)."""
+    try:
+        with pool.connection() as conn:
+            conn.execute("INSERT INTO orc.worker_heartbeat (name, last_error_at, last_error) VALUES ('notify', now(), %s) "
+                         "ON CONFLICT (name) DO UPDATE SET last_error_at = EXCLUDED.last_error_at, "
+                         "last_error = EXCLUDED.last_error", (error[:80],))
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - asıl hata çağırana gider
+        log.warning("İşçi turunun hatası kaydedilemedi: %s", type(exc).__name__)
+
+
+def heartbeat(conn: Any, interval: int, *, now: datetime | None = None) -> dict[str, Any]:
+    """İşçinin durumu (ADR-0025): ``ok``, ``never`` (hiç tur yok), ``failing`` (son tur hatalı) ya da ``stale``.
+
+    Eşik: işçi açıkken aralığın üç katı, en az 10 dakika; kapalıyken (``notify run`` zamanlayıcıyla) 15 dakika.
+    """
+    row = conn.execute("SELECT last_ok_at, last_error_at, last_error FROM orc.worker_heartbeat WHERE name = 'notify'"
+                       ).fetchone() or {"last_ok_at": None, "last_error_at": None, "last_error": None}
+    now = now or conn.execute("SELECT now() AS t").fetchone()["t"]
+    limit = max(3 * interval, 600) if interval else 900
+    ok, err = row["last_ok_at"], row["last_error_at"]
+    age = int((now - ok).total_seconds()) if ok else None
+    if err is not None and (ok is None or err > ok):
+        state = "failing"
+    elif ok is None:
+        state = "never"
+    elif age is not None and age > limit:
+        state = "stale"
+    else:
+        state = "ok"
+    return {"state": state, "last_ok_at": ok, "age_seconds": age, "limit_seconds": limit, "last_error_at": err,
+            "last_error": row["last_error"] if state == "failing" else None}
+
+
+def heartbeat_text(hb: dict[str, Any]) -> str | None:
+    """Sorun varsa tek cümle (panel uyarısı ve `check`); işçi sağlıklıysa None."""
+    if hb["state"] == "ok":
+        return None
+    if hb["state"] == "never":
+        return "Arka plan işçisi henüz bir tur tamamlamadı (sunucu yeni açıldıysa olağandır)."
+    if hb["state"] == "failing":
+        since = f"; son başarılı tur {ago(hb['age_seconds'])} önce" if hb["age_seconds"] is not None else ""
+        return (f"Arka plan işçisinin son turu başarısız ({hb['last_error']}{since}): öneriler ve bildirimler "
+                "güncellenmiyor.")
+    return (f"Arka plan işçisi {ago(hb['age_seconds'])} tur tamamlamadı: öneriler ve bildirimler güncellenmiyor.")
+
+
+def ago(seconds: int | None) -> str:
+    if seconds is None:
+        return "-"
+    if seconds < 120:
+        return f"{seconds} sn"
+    if seconds < 7200:
+        return f"{seconds // 60} dk"
+    return f"{seconds // 3600} sa"
+
+
+def channel_health(conn: Any) -> dict[str, dict[str, Any]]:
+    """Kanal başına gönderim durumu: yeniden denenen (hatalı) ve son başarılı gönderimden sonra ölen ileti sayısı."""
+    rows = conn.execute(
+        "SELECT channel, max(sent_at) FILTER (WHERE status = 'sent') AS last_sent, "
+        "count(*) FILTER (WHERE status = 'pending' AND last_error IS NOT NULL) AS retrying, "
+        "count(*) FILTER (WHERE status = 'pending') AS pending FROM orc.notification_outbox GROUP BY channel").fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        dead = conn.execute("SELECT count(*) AS n FROM orc.notification_outbox WHERE channel = %s AND status = 'dead' "
+                            "AND created_at > coalesce(%s, '-infinity'::timestamptz)",
+                            (r["channel"], r["last_sent"])).fetchone()["n"]
+        last = conn.execute("SELECT last_error FROM orc.notification_outbox WHERE channel = %s AND last_error IS NOT NULL "
+                            "AND status IN ('pending', 'dead') ORDER BY id DESC LIMIT 1", (r["channel"],)).fetchone()
+        out[r["channel"]] = {"last_sent_at": r["last_sent"], "pending": r["pending"], "retrying": r["retrying"],
+                             "dead": dead, "failing": bool(r["retrying"] or dead),
+                             "last_error": last["last_error"] if last and (r["retrying"] or dead) else None}
+    return out
 
 
 # --------------------------------------------------------------------------------------------- panel ve tercih
@@ -337,8 +424,11 @@ def status(conn: Any, channels: Channels, interval: int) -> dict[str, Any]:
                         "WHERE last_error IS NOT NULL AND status IN ('pending', 'dead') ORDER BY id DESC LIMIT 5").fetchall()
     sent = conn.execute("SELECT channel, max(sent_at) AS at FROM orc.notification_outbox WHERE status = 'sent' "
                         "GROUP BY 1").fetchall()
+    hb = heartbeat(conn, interval)
     return {**channels.describe(), "interval_seconds": interval, "counts": counts, "problems": last,
-            "last_sent": {r["channel"]: r["at"] for r in sent}}
+            "last_sent": {r["channel"]: r["at"] for r in sent},
+            "worker": {"state": hb["state"], "ago": ago(hb["age_seconds"]) if hb["age_seconds"] is not None else None,
+                       "problem": heartbeat_text(hb)}}
 
 
 def send_test(conn: Any, who: Actor, channels: Channels, public_url: str) -> dict[str, str]:

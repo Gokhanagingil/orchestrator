@@ -155,8 +155,11 @@ try {
   await page.getByText(/Hazırlık: %\d+/).waitFor();
   await page.getByRole('heading', { name: 'Ben olsam' }).waitFor();
   await page.getByText('Engel', { exact: true }).first().waitFor();
+  // Sunucu metnindeki `komut` satır içi kod olarak gösterilir (ham ters tırnak yok, HTML yorumlanmaz).
+  await page.locator('td code', { hasText: 'esm-agent check' }).first().waitFor();
+  if (await page.getByText('`esm-agent').count()) throw new Error('ham ters tırnak görünüyor');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/03-katilim.png`, fullPage: true });
-  step('katılım analizi (PostgreSQL 14 engel olarak işaretlendi)');
+  step('katılım analizi (PostgreSQL 14 engel olarak işaretlendi; komut kod olarak)');
 
   await page.goto(`${BASE}/#/uygulama/grc`);
   await page.getByRole('button', { name: 'Ajan kaydet' }).first().click();
@@ -186,6 +189,7 @@ try {
   await page.getByRole('heading', { name: 'Bildirim kanalları' }).waitFor();
   await page.getByRole('heading', { name: 'Ajan istemci sertifikası (mTLS)' }).waitFor();
   await page.getByText('SMTP ayarlı değil').waitFor();
+  await page.getByText(/son başarılı tur \d+ sn önce/).waitFor();          // işçinin nabzı (ADR-0025)
   const thresholds = page.locator('section', { has: page.getByRole('heading', { name: 'Öneri eşikleri' }) });
   await thresholds.getByLabel('FDW parolasının en çok yaşı (gün)').fill('120');
   await thresholds.getByLabel('Gerekçe').fill('Parolalar 120 günde yenilensin (denetim bulgusu)');

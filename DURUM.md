@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı, canlıya hazırlık, geri yükleme sınaması ve üretim kontrol listesi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı, canlıya hazırlık, geri yükleme sınaması, üretim kontrol listesi ve izleme). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -38,6 +38,13 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   "okunmayan bağlantı" bilgi önerisi, karar tüketici sahibinde (ADR-0020).
 - Ajan istemci sertifikası (mTLS) isteğe bağlı, belirtecin yanında: doğrulama ters vekilde, adın ajanla eşleşmesi
   orkestratörde; başlıklara yalnız güvenilen vekilden güvenilir; açmak/kapatmak dört gözlü (ADR-0021).
+- Kişisel ya da kısıtlı sınıftan her düşüş öneri olarak bekler, eski sınıf geçerli kalır; güvenlik onaylayıcısı karar
+  verir (ADR-0022). Sahip kararı verildiği andaki kaynak sınıfını taban olarak saklar; kaynak sıkılaşırsa karar kalkar
+  (ADR-0023).
+- Canlıya hazırlık: dört göz onay kuralının kendisiyle denenir (demo hesaplar sayılmaz); yedekten geri yükleme CI'da
+  sınanır; üretim kontrol listesi durumdan türetilir (ADR-0024).
+- İzleme: `check --json`, yeni ağ ucu yok; çıkış kodu hazırlığı, `status` işletimi söyler; arka plan işçisinin nabzı
+  (ADR-0025).
 
 ## Yapılanlar
 
@@ -447,6 +454,39 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
       - üretim ayarı, yenilenmiş anahtar, bağlı ajanlar, deneme bildirimi ve gerçek kişilerle her madde tamam, yalnız
         "Elle" kalıyor.
     - Tarayıcıda liste başlığı, "Eksik" ve "Elle" satırları.
+
+- **Adım 20 (07.12.2026): izleme: `check --json` ve arka plan işçisinin nabzı (ADR-0025).**
+  - **Açık:**
+    - Faz 3 "izleme" istiyordu. `/api/health` yalnız yaşam yoklamasıydı; `check` insan için metindi ve çıkış kodu
+      yalnız kurulumun hazırlığını söylüyordu.
+    - İşletim sorunları (bağlantı düştü, belirteç doldu) yalnız panelde ve bildirimlerdeydi. Bildirim kanalı bozulunca
+      kimse bilmezdi.
+    - Sessiz bir boşluk: arka plan işçisi her turda hata alsa da yalnız günlüğe yazıp sürüyordu. Öneriler ve
+      bildirimler eskiyor, panel eski durumu güncel gibi gösteriyordu.
+  - **Karar:**
+    - Yeni ağ ucu açılmadı. İzleme sistemi sunucuda `esm-orchestrator check --json` çalıştırır.
+    - Çıktı `check`'in aynı satırlarıdır, anahtarlı (`items[]`), ve sayılar (`operations`).
+    - Çıkış kodu hazırlığı, `status` işletimi söyler. İşletim satırları çıkış kodunu değiştirmez; metinde kritik satır
+      `!!` ile yazılır.
+    - İşletim bölümü var olanı okur: öneri motorunun açık kritik ve uyarı önerileri, kanal başına yeniden denenen ve
+      son başarılı gönderimden sonra ölen ileti.
+    - İşçinin nabzı yeni (göç 0012): her turun sonucu, hata yalnız türünün adıyla. `check`, Yönetim → Bildirim kanalları
+      ve giriş uyarısı gösterir; hiç tur yoksa uyarı yok.
+    - İzlemeye iş verisi gitmez: öneri türü ve uygulama adı gider; öneri metni ve sütun adı gitmez.
+    - Gerekçeyle kapatılan öneri sayılmaz; izlemedeki uyarıyı susturmanın yolu budur ve denetim izinde kalır.
+  - **Yanında:** sunucu metinlerindeki komutlar (`esm-agent check` gibi) arayüzde ham ters tırnakla görünüyordu.
+    Artık satır içi kod olarak gösteriliyor; metin yine HTML olarak yorumlanmıyor.
+  - **Bu hangi uygulamanın işi?** Orkestratörün: kendi işletim durumunu dışarıya okunur vermek. İzleme sistemini kurmak
+    ve kurallarını yazmak kurumun platform ekibinindir. Evren ve GRC'de iş yok.
+  - **Testler:** 355, atlanan yok.
+    - PostgreSQL 5:
+      - işçinin durumları (tur yok, başarılı, başarısız, eşikten eski, düzelince kalkma), hata metninin tutulmaması;
+      - kanal sağlığı;
+      - iş verisi taşımayan öneri satırları ve kapatılan önerinin sayılmaması;
+      - `check --json` (durum, anahtarlar, kritik öneri, çıkış kodunun değişmemesi);
+      - veritabanına ulaşılamadığında JSON.
+    - API 1: panelde işçi, giriş uyarısı, yetki.
+    - Tarayıcıda "son başarılı tur" ve komutun kod olarak gösterilmesi.
 
 ## Bilinen eksikler
 

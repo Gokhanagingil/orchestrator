@@ -1,7 +1,7 @@
 // Görünümler (1): genel bakış, öneriler, uygulamalar, ajanlar, katılım analizi.
 import {
   api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, copyButton, confirmDialog,
-  hasRole, owns, kv, link,
+  hasRole, owns, kv, link, rich,
 } from './lib.js';
 
 function suggestionCard(s, onChange) {
@@ -24,7 +24,7 @@ function suggestionCard(s, onChange) {
   }
   return h('article', { class: `sugg ${s.severity}` },
     h('div', { class: 'row' }, badge(s.severity), h('span', { class: 'badge mute' }, s.kind_label || s.kind)),
-    h('h3', {}, s.title), h('p', {}, s.body), actions.length ? h('div', { class: 'row small' }, actions) : null);
+    h('h3', {}, s.title), h('p', {}, rich(s.body)), actions.length ? h('div', { class: 'row small' }, actions) : null);
 }
 
 export async function overview(main) {
@@ -271,9 +271,9 @@ function report(r) {
       h('strong', {}, `Hazırlık: %${r.readiness}`), r.blockers ? ` · ${r.blockers} engel önce giderilmeli` : ' · engel yok'),
     r.auto ? h('p', { class: 'small muted' }, `Ajanın ${r.auto.env} katalogundan otomatik denetlendi (${fmtDate(r.auto.received_at)}).`) : null,
     Object.entries(by).map(([area, items]) => section(area, table([
-      { label: 'Gereksinim', render: (i) => h('div', {}, h('strong', {}, i.title), h('div', { class: 'small muted' }, i.detail)) },
+      { label: 'Gereksinim', render: (i) => h('div', {}, h('strong', {}, i.title), h('div', { class: 'small muted' }, rich(i.detail))) },
       { label: 'Durum', render: (i) => badge(i.status === 'ok' ? 'ok' : i.status === 'unknown' ? 'unknown' : i.status, i.status_label) },
-      { label: 'Kimin işi', key: 'owner' }, { label: 'Ne yapılmalı', render: (i) => i.fix || '—' }], items))),
+      { label: 'Kimin işi', key: 'owner' }, { label: 'Ne yapılmalı', render: (i) => (i.fix ? h('span', {}, rich(i.fix)) : '—') }], items))),
     section('Ben olsam', h('ul', { class: 'plain' }, r.recommendations.map((x) => h('li', {}, x)))),
     art.consumer_sql ? section('Tüketici kurulum betiği (süper kullanıcı bir kez çalıştırır)', code(art.consumer_sql), copyButton(art.consumer_sql)) : null,
     art.producer_sql ? section('Üretici kurulum betiği', code(art.producer_sql), copyButton(art.producer_sql), h('h3', {}, 'pg_hba.conf'), code(art.pg_hba.join('\n'))) : null,

@@ -241,10 +241,19 @@ def list_users(conn: Any) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def warnings(conn: Any, allow_demo: bool) -> list[str]:
-    """Girişte yöneticiye ve güvenlik onaylayıcısına gösterilen kısa uyarılar; ayrıntı Yönetim → Canlıya hazırlık."""
+def warnings(conn: Any, allow_demo: bool, interval: int | None = None) -> list[str]:
+    """Girişte yöneticiye ve güvenlik onaylayıcısına gösterilen kısa uyarılar; ayrıntı Yönetim → Canlıya hazırlık.
+
+    ``interval`` verilirse arka plan işçisi de denetlenir (ADR-0025): son turu başarısızsa ya da durmuşsa öneriler ve
+    bildirimler eskir. Hiç tur yoksa (sunucu yeni açıldı) uyarı yok.
+    """
+    from . import notify
     from .readiness import accounts, four_eyes
     out = [a["text"] for a in accounts(conn, allow_demo) if a["kind"] in ("security", "demo")]
+    if interval is not None:
+        hb = notify.heartbeat(conn, interval)
+        if hb["state"] in ("failing", "stale"):
+            out.insert(0, f"{notify.heartbeat_text(hb)} Ayrıntı: Yönetim → Bildirim kanalları.")
     eyes = four_eyes(conn, allow_demo)
     if eyes:
         out.append(f"Dört göz {len(eyes)} durumda tıkalı: bu talepleri onaylayacak kimse yok. Ayrıntı: Yönetim → Canlıya "

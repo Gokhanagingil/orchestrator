@@ -56,8 +56,10 @@ export async function notifySection(box) {
     kv([
       ['E-posta', h('span', {}, channel(s.email, 'SMTP'), s.email.configured ? ` ${s.email.host}:${s.email.port} · ${s.email.tls} · gönderen ${s.email.sender}` : '')],
       ['Webhook', h('span', {}, channel(s.webhook, 'Teams/webhook'), s.webhook.configured ? ` ${s.webhook.format === 'teams' ? 'Teams' : 'genel JSON'} · ${s.webhook.host}${s.webhook.signed ? ' · imzalı' : ''}` : '')],
-      ['İşçi', s.interval_seconds ? `${s.interval_seconds} sn'de bir` : 'kapalı (esm-orchestrator notify run zamanlayıcıyla çalışmalı)'],
+      ['İşçi', h('span', {}, s.interval_seconds ? `${s.interval_seconds} sn'de bir` : 'kapalı (esm-orchestrator notify run zamanlayıcıyla çalışmalı)',
+        s.worker.ago ? ` · son başarılı tur ${s.worker.ago} önce` : '')],
     ]),
+    s.worker.problem ? h('p', { class: s.worker.state === 'never' ? 'notice' : 'notice bad' }, s.worker.problem) : null,
     h('p', { class: 'small muted' }, 'Kanal adresleri ve parolaları sunucu ayarıdır (KURULUM.md §10); panelde gösterilmez ve buradan değişmez.'),
     s.counts.length ? table([{ label: 'Kanal', render: (r) => (r.channel === 'email' ? 'E-posta' : 'Webhook') }, { label: 'Durum', render: (r) => OUTBOX[r.status] || r.status }, { label: 'Adet', key: 'n' }], s.counts) : null,
     s.problems.length ? h('div', { class: 'notice warn' }, h('strong', {}, 'Son gönderim sorunları'), s.problems.map((p) => h('div', { class: 'small' }, `${p.channel === 'email' ? 'E-posta' : 'Webhook'}: ${p.last_error} (${p.attempts} deneme, ${OUTBOX[p.status]})`))) : null,

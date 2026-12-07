@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 19). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 20). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -28,6 +28,7 @@ sahibine yazılır.
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
 | Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi, geçiş ekranında son okuma (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
 | Canlıya hazırlık: dört gözün işletilebilirliği, yedekten geri yükleme sınaması, durumdan türetilen üretim kontrol listesi (ADR-0024) | Tamam | Birim (bütün talep durumları), PostgreSQL, CI'da konteyner araçlarıyla geri yükleme, tarayıcı | Kişileri kurum atar; gerçek yedek pilotta bir kez geri yüklenmeli |
+| İzleme: `check --json`, işletim durumu, arka plan işçisinin nabzı (ADR-0025) | Tamam | PostgreSQL (işçi durumları, kanal sağlığı, JSON), API, tarayıcı | Kurumun izleme sistemine bağlanmadı |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
 | SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
@@ -46,7 +47,7 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 | 1 | **GRC ← Evren** (test): `ci`, `ci_support`; GRC CMDB seçicisi yabancı tablodan okur (G-F5), Table API bir süre yanında | GRC sahibi + Evren sahibi onayı | Bir hafta sağlıklı, sapma yok |
 | 2 | ITSM katılımı (I-F1): katılım analizi, ajan, `itsm_share_v1` | ITSM ekibi | Analiz %100 |
 | 2 | **ITSM ← Evren** (`ci`, `ci_relation`), **ITSM ← GRC** (G-F6 `grc_share_v1`, G-F7) | Uygulama sahipleri | Test ortamında sağlıklı |
-| 3 | Üretim: demo hesabı kapalı, OIDC, bildirim kanalı bağlı, yedek geri yükleme denemesi, izleme | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
+| 3 | Üretim: demo hesabı kapalı, OIDC, bildirim kanalı bağlı, yedek geri yükleme denemesi, izleme (`check --json` kurumun izleme sistemine bağlı) | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
 | 4 | PPM ve CRM katılımı | Uygulama ekipleri | Katılım analiziyle |
 
 **Üretim kontrol listesi.** Orkestratörün görebildiği maddeler **Yönetim → Canlıya hazırlık** ekranında ve `check`
@@ -73,6 +74,7 @@ Elle doğrulanır (orkestratör göremez; listede "Elle" satırı):
   imza anahtarları orada).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
 - Canlıya giden sürümün SBOM'u (CI yapıtı) kurumun açık yönetimi aracına alındı.
+- `check --json` kurumun izleme sistemine bağlı; `status` kritikse nöbetçiye gidiyor (KURULUM §9, "İzleme").
 
 ## 3. Yapılacaklar (orkestratör)
 
@@ -83,6 +85,15 @@ Elle doğrulanır (orkestratör göremez; listede "Elle" satırı):
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 20, 07.12.2026):
+
+- izleme: `check --json` aynı satırları anahtarıyla verir. Yeni ağ ucu yok. Çıkış kodu hazırlığı, `status` işletimi
+  söyler (ADR-0025).
+- `check`'in işletim bölümü: arka plan işçisinin nabzı (yeni), açık kritik ve uyarı önerileri, bildirim kanalının
+  gönderebilmesi.
+- işçinin sessizce durması artık görünür: `check`, Yönetim → Bildirim kanalları, giriş uyarısı.
+- sunucu metinlerindeki komutlar arayüzde kod olarak gösterilir (ham ters tırnak yoktu).
 
 Bitti (Adım 19, 07.12.2026):
 
@@ -217,8 +228,9 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 13. **E-postayı kişiye, Teams'i ekibe bağlardım; ikisini de açardım.** Kararı bekleyen kişi e-postayla haberdar olur;
     ekip kanalı kritik durumları ve "kim bekliyor?" sorusunu görünür kılar. Teams kanalını yalnız platform ve güvenlik
     ekibine açardım: başlıklar iş verisi taşımasa da hangi uygulamanın hangisine bağlandığını gösterir.
-14. **Sızmış parola listesini yılda iki kez güncellerdim** ve `check`'i izleme sistemine bağlardım; liste kaybolursa
-    yeni parola kabul edilmediği için sorun hemen görünür. OIDC gelince bu yalnız acil durum hesaplarını korur.
+14. **Sızmış parola listesini yılda iki kez güncellerdim** ve `check --json`'u izleme sistemine bağlardım (KURULUM §9,
+    ADR-0025): `status` kritikse nöbetçiye, uyarıysa iş saatinde. Liste kaybolursa yeni parola kabul edilmediği için
+    sorun hemen görünür. OIDC gelince bu yalnız acil durum hesaplarını korur.
 15. **KVKK envanterini orkestratörden alırdım, elle tutmazdım.** Her yeni kişisel veri bağlantısından sonra ve yılda
     bir kez kişisel veri envanterini dışa aktarıp veri sorumlusuna verirdim. "Sınıfın kaynağı: orkestratörün tahmini"
     yazan satırları üretici sahibine onaylatırdım; tahmin tutucudur ama envanterde sahibin kararı olmalı.
