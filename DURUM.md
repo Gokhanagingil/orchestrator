@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -34,6 +34,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Sözleşme sürüm geçişi: yeni bağlantı eskisinin yanında (sürüm başına giriş rolü), sonra eskisinin kesilmesi; yardımcı
   salt okunur; kapanış tarihi en az 90 gün (ADR-0018).
 - SBOM: kilitli bağımlılıklardan CycloneDX 1.5, CI yapıtı; imaj imzası ve kayıt defteri proje sahibinin kararı (ADR-0019).
+- Kullanım ölçümü üreticide örneklemeyle: ajan giriş rolüne yalnız gözlemci üye olur, sorgu metni ve veri okunmaz;
+  "okunmayan bağlantı" bilgi önerisi, karar tüketici sahibinde (ADR-0020).
 
 ## Yapılanlar
 
@@ -260,6 +262,28 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   - Testler: 264, atlanan yok (sürüm geçişi 8 — PostgreSQL'de kapanış kuralları, görünümler, öneri ve bildirim —, gerçek
     `postgres_fdw` ile yan yana v1 → v2 geçişi: genel üretici ve Evren; SBOM 4; tarayıcı testinde kapanış tarihi ve
     geçiş sihirbazı). Güvenlik taramaları temiz.
+- **Adım 14 (07.12.2026): kullanım ölçümü.**
+  - **Önce doğrulama (gerçek `postgres_fdw`, PostgreSQL 16):** tüketicide yabancı tablo okumaları `pg_stat_*`
+    sayaçlarına düşmüyor, yani tüketicide ölçüm mümkün değil. Üreticide paylaşım rolünün FDW oturumu
+    `pg_stat_activity`'de görünüyor ve `query_start` son okumayı veriyor (boşta beklerken korunuyor). Ama ayrıcalıksız
+    ajan zamanları göremiyor. `pg_read_all_stats` kümedeki bütün sorgu metinlerini açacağı için seçilmedi; ajanın giriş
+    rolüne `INHERIT TRUE, SET FALSE` üyeliği yetiyor. Ajanın yoklaması `postgres_fdw.application_name` ile ayıklanıyor
+    (15+).
+  - Ajan (`esm_agent/usage.py`): `usage_seconds` (60) aralıkla rol başına görünürlük, oturum sayısı ve son okuma;
+    durum dosyasında birikir. Kesintisiz gözlem başlangıcı da tutulur; 6 saatten uzun boşlukta ya da görünürlük
+    kaybında yeniden başlar. Katalogla gider.
+  - `share_role` şablonu ajanı role gözlemci üye yapar; yeni işlem türü yok. Eski rollerde ilk kimlik yenilemesinde
+    gelir. Evren'de E-F10.
+  - Orkestratör: `orc.subscription_usage` (göç 0008), son okuma yalnız ileri. Bağlantı ekranında "Son okuma"
+    (tarih, görülmedi, ölçülmüyor, güncel değil).
+  - "Okunmayan bağlantı" önerisi (bilgi; eşik 30 gün, panelden dört gözle). Kesintisiz, görünür ve güncel ölçüm ister;
+    açık talep ya da sürüm geçişinin kesme önerisi varken çıkmaz.
+  - Bu hangi uygulamanın işi? Ölçüm ajanın, karar tüketici sahibinin; orkestratör kendisi kesmez.
+  - `httpx2` geçişi ertelendi: uyarı yalnız kullanımdan kaldırma, paket yalnız geliştirmede. Yeni adlı paketin yayın
+    tanıklığı buradan doğrulanamadı. Koşulu YOL_HARITASI "Sonra" 5'te.
+  - Testler: 272, atlanan yok. Yeni testler: kullanım 7; gerçek `postgres_fdw` ile ölçüm (yoklama ayıklama, oturum
+    kapanınca korunma, veri ve sorgu metni sızmaması, eski rolde yenilemeyle açılma, Evren'de E-F10 yokken
+    "ölçülmüyor"); tarayıcıda son okuma.
 
 ## Bilinen eksikler
 
@@ -270,12 +294,14 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   Teams kanalları gerçek kurum sunucularıyla denenmedi (yerel HTTPS ve SMTP test sunucularıyla denendi).
 - Sızmış parola denetimi kurum listeyi koyduğunda çalışır; liste indirme ve güncelleme kurumun işidir.
 - Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar. Sağlayıcı seçimi proje sahibinin kararı (Entra ID mi?).
-- Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8/E-F9 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
+- Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8/E-F9/E-F10 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
 - İmaj imzası ve kayıt defteri yok (proje sahibinin kararı, ADR-0019); SBOM taban imajın işletim sistemi paketlerini
   kapsamaz.
 - Sürüm geçişinde yeniden adlandırılan sütunu kişi eşler; sertifikalı bağlantıda yeni sürüm rolü yeni sertifika ister.
+- Kullanım ölçümü örneklemedir: kısa süren oturumlar görülmeyebilir, okuma sayısı yok; eski bağlantılarda ölçüm ilk kimlik
+  yenilemesiyle başlar.
 - Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
 
@@ -284,7 +310,7 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
 3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve kayıt defteri (karar
-   bekleniyor), kullanım ölçümü, ajan için mTLS seçeneği.
+   bekleniyor), ajan için mTLS seçeneği, `httpx2` (koşul gelince).
 
 ## Proje sahibinden beklenenler
 

@@ -23,3 +23,4 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0017](0017-denetim-disa-aktarimi.md) | Denetim dışa aktarımı: KVKK kişisel veri envanteri, talep ve onay geçmişi, denetim izi; CSV (BOM, `;`, formül kaçışı); POST + CSRF, yetkili roller, her dışa aktarma denetim izinde |
 | [0018](0018-sozlesme-surum-gecisi.md) | Sözleşme sürüm geçişi: sürüm başına giriş rolü ve Evren kaydı; yeni bağlantı eskisinin yanında, sonra eskisinin kesilmesi; salt okunur yardımcı; en az 90 günlük kapanış tarihi; yaklaştıkça öneri ve bildirim |
 | [0019](0019-sbom.md) | SBOM: kilitli bağımlılıklardan ve taban imajdan CycloneDX 1.5 (yeni araç yok), CI yapıtı; imaj imzası ve kayıt defteri proje sahibinin kararı |
+| [0020](0020-kullanim-olcumu.md) | Kullanım ölçümü: üretici ajanı giriş rollerinin FDW oturumlarından son okumayı örnekler (ajan role yalnız gözlemci üye); yoklama sayılmaz; "okunmayan bağlantı" bilgi önerisi, karar tüketici sahibinde |

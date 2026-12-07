@@ -111,6 +111,13 @@ def probe(op: dict[str, Any]) -> list[sql.Composable]:
             sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(op["schema"], op["table"]))]
 
 
+def probe_tag() -> sql.Composable:
+    """Yoklamanın üreticideki FDW oturumuna ad verir (PostgreSQL 15+; eskisinde etkisiz yer tutucu). Üreticideki kullanım
+    ölçümü bu oturumu okuma saymaz (ADR-0020). Bağlantı açılmadan önce, aynı işlem içinde çalışmalı."""
+    return sql.SQL("SELECT set_config('postgres_fdw.application_name', {}, true)").format(
+        sql.Literal(names.PROBE_APPLICATION))
+
+
 def share_role(op: dict[str, Any], exists: bool = False) -> list[sql.Composable]:
     """Tüketici giriş rolü. Var olan rolde ayrıcalık öznitelikleri yazılmaz: PostgreSQL 16 süper kullanıcı olmayan ajana
     ``ALTER ROLE … NOSUPERUSER`` bile yazdırmaz; rolün ayrıcalıksız olduğunu ajanın yerel kuralı önceden denetler."""
@@ -128,6 +135,16 @@ def share_role(op: dict[str, Any], exists: bool = False) -> list[sql.Composable]
     if not exists:     # ajanın açtığı rol işaretlenir; işaretsiz role ajan dokunmaz
         out.append(sql.SQL("COMMENT ON ROLE {} IS {}").format(sql.Identifier(op["role"]), sql.Literal(names.MANAGED_MARK)))
     return out
+
+
+def share_role_observer(role: str, server_version: int) -> list[sql.Composable]:
+    """Ajanı giriş rolüne üye yapar ki rolün oturumlarının zamanlarını ``pg_stat_activity``'de görebilsin (kullanım ölçümü,
+    ADR-0020). Rolün yetkisi yalnız paylaşım görünümlerinde SELECT'tir; ajan bunları zaten verendir, yeni yetki kazanmaz.
+    PostgreSQL 16+'da ``SET FALSE``: ajan rolün kimliğine bürünemez. Önceki sürümlerde üyelik ajan rolünün INHERIT
+    özniteliğine bağlıdır."""
+    if server_version >= 160000:
+        return [sql.SQL("GRANT {} TO CURRENT_USER WITH INHERIT TRUE, SET FALSE").format(sql.Identifier(role))]
+    return [sql.SQL("GRANT {} TO CURRENT_USER").format(sql.Identifier(role))]
 
 
 def share_login_group(role: str, group: str) -> list[sql.Composable]:

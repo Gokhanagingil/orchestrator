@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from esm_orchestrator.core import names
+from esm_orchestrator.core import names, sqlgen
 
 from .config import AgentConfig
 from .errors import classify
@@ -92,6 +92,7 @@ def health(cfg: AgentConfig, conn: Any, fdw: dict[str, Any]) -> list[dict[str, A
         item: dict[str, Any] = {"server": server, "schema": schema}
         try:
             with conn.transaction():
+                conn.execute(sqlgen.probe_tag())          # üreticideki kullanım ölçümü yoklamayı saymaz (ADR-0020)
                 conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
                 conn.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(schema, tables[0]["name"])))
             item.update(ok=True, latency_ms=int((time.monotonic() - started) * 1000))

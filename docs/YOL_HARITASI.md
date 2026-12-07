@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 13). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 14). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -24,10 +24,11 @@ sahibine yazılır.
 | Paylaşımlı deneme sınırı (ADR-0016, ASVS 2.2.1) | Tamam | İki uygulama örneği ve eşzamanlı deneme testleri | Kilitleme saldırısı: OIDC ile kapanır |
 | KVKK envanteri ve denetim dışa aktarımı (ADR-0017) | Tamam | API + tarayıcıda indirme testi | — |
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
+| Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
 | SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
-| **Öteki uygulamalardaki düzenlemeler** | **0 / 19 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
+| **Öteki uygulamalardaki düzenlemeler** | **0 / 20 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
 
 Özet: orkestratör tarafı test ortamında pilota hazır. Canlıya geçişi Evren ve GRC tarafındaki düzenlemeler belirliyor;
 bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
@@ -72,6 +73,13 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
 
+Bitti (Adım 14, 07.12.2026):
+
+- kullanım ölçümü: üretici ajanı giriş rollerinin FDW oturumlarından son okumayı örnekler, bağlantı ekranında "Son
+  okuma", "okunmayan bağlantı" bilgi önerisi (ADR-0020); ölçümün mümkün olduğu önce gerçek `postgres_fdw` ile
+  doğrulandı (tüketicide mümkün değil),
+- `httpx2` geçişi gerekçeyle ertelendi (aşağıda, Bakım).
+
 Bitti (Adım 13, 07.12.2026):
 
 - sözleşme sürüm geçiş yardımcısı: eski sürümdeki bağlantılar, sütun eşlemesi, sihirbaz taslağı, kapanış tarihi,
@@ -107,10 +115,14 @@ Bitti (Adım 10, 06–07.12.2026):
 3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
 4. **Tedarik zinciri (proje sahibinin kararıyla):** imaj imzası (cosign; kurum anahtarı mı, Sigstore mu), kayıt defteri,
    SBOM'un imaja bağlanması, imaj düzeyinde SBOM ve açık taraması (ADR-0019), sürüm notları.
-5. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
-   bağımlılığı).
-6. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
-   bağlantıya "kes" önerisi. Araştırma gerekiyor: yabancı tablolar `pg_stat_user_tables`'ta sayılmaz.
+5. **Bakım: test istemcisinin `httpx2`'ye geçişi (ertelendi, 07.12.2026).** Starlette `httpx` ile test istemcisini
+   kullanımdan kaldırdı ama hâlâ çalışıyor; yalnız geliştirme bağımlılığı, imaja girmez. `httpx2` yeni adla yayımlanmış
+   bir paket ve yeni bağımlılıklar getiriyor (`httpcore2`, `truststore`). Üst verisi httpx'in yazarını ve
+   `github.com/pydantic/httpx2`'yi gösteriyor; ama yayın tanıklığı (PyPI trusted publishing) buradan doğrulanamadı.
+   Gerekmeden yeni adlı paket almak tedarik zinciri riskidir. **Ne zaman:** Starlette `httpx` desteğini kaldırdığında
+   (CI testleri hemen kırılır) ya da yayın tanıklığı doğrulandığında; gerekçe, ADR ve hash kilidiyle.
+6. **Kullanım ölçümünün derinleşmesi** (ADR-0020 sonrası): kurum `pg_stat_statements` kullanıyorsa rol başına okuma
+   sayısı (yoklama ayıklanabilirse); sürüm geçişi ekranında eski sürümün son okuması.
 
 ### İleride
 
@@ -167,6 +179,9 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
     verirdim.
 17. **İmaj imzasında kurum içi kayıt defteri ve kurum KMS anahtarını seçerdim** (ADR-0019): Sigstore'un kamuya açık
     günlüğü kurum dışına iz bırakır. SBOM'u imaja tanık olarak bağlar, dağıtımda imzayı doğrulatırdım.
+18. **"Okunmayan bağlantı" önerisini üç ayda bir gözden geçirirdim** ve tüketici sahibine sorarak keserdim; eşiği 30
+    günde bırakırdım. Canlıya geçişte var olan bağlantılara bir kez kimlik yenileme yapar (ölçüm böylece başlar), ayda bir
+    çalışan işler için öneriyi gerekçeyle kapattırırdım.
 
 ## 5. Bilinen sınırlar
 
@@ -183,3 +198,6 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 - Sürüm geçişinde sütun yeniden adlandırması tahmin edilmez; eşlemeyi kişi sihirbazda yapar. Sertifikalı bağlantıda yeni
   sürümün rolü için yeni sertifika gerekir (ADR-0018).
 - SBOM taban imajın işletim sistemi paketlerini kapsamaz ve imzasızdır (ADR-0019).
+- Kullanım ölçümü örneklemedir: örnekleme aralığından kısa süren ve kapanan tüketici oturumları görülmeyebilir; okuma
+  sayısı ölçülmez. PostgreSQL 13–14 tüketicide ajanın yoklaması ayıklanamaz (yalnız "kullanılıyor" yönünde yanılır).
+  Bu sürümden önce kurulan bağlantılarda ölçüm ilk kimlik yenilemesiyle başlar (ADR-0020).

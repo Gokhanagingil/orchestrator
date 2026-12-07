@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from psycopg import sql  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
 
-from esm_agent import bootstrap, executor  # noqa: E402
+from esm_agent import bootstrap, executor, usage  # noqa: E402
 from esm_agent.config import AgentConfig, ProducerConfig  # noqa: E402
 from esm_agent.errors import AgentError  # noqa: E402
 from esm_agent.runner import Agent  # noqa: E402
@@ -35,7 +35,7 @@ from esm_agent.state import State  # noqa: E402
 from esm_agent.transport import TransportError  # noqa: E402
 from esm_orchestrator.api.app import create_app  # noqa: E402
 from esm_orchestrator.config import Settings  # noqa: E402
-from esm_orchestrator.core import signing  # noqa: E402
+from esm_orchestrator.core import signing, sqlgen  # noqa: E402
 from esm_orchestrator.services import catalog, identity  # noqa: E402
 from esm_orchestrator.store.db import make_pool  # noqa: E402
 
@@ -428,6 +428,9 @@ def test_evren_adapter_end_to_end(world, tmp_path):
     with pytest.raises(psycopg.errors.UndefinedColumn):          # Evren okuyucu grubu tümünü okur; kısıt tüketicide
         read_as(dbs["grc"], roles["grc_reader"], "SELECT ip_address FROM evren.ci")
     sub_id = detail(w, rid)["subscription_id"]
+    # Kullanım ölçümü E-F10 ister: Evren aracı ajanı giriş rolüne üye yapmadıkça zamanlar görünmez; "okunmuyor" denmez.
+    evren.once(catalog=True)
+    assert w["admin"].get(f"/api/subscriptions/{sub_id}").json()["usage"]["state"] == "hidden"
 
     # Evren share_v2 yayımlar (ADR-0018): geçiş taslağıyla ikinci tüketici kaydı (grc_v2, şeması share_v2) yan yana açılır.
     _admin_exec(dbs["evren"], "CREATE SCHEMA share_v2",
@@ -451,6 +454,68 @@ def test_evren_adapter_end_to_end(world, tmp_path):
         assert c.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'evren_share_grc'").fetchone()[0] is False
         assert c.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'evren_share_grc_v2'").fetchone()[0] is True
     assert read_as(dbs["grc"], roles["grc_reader"], "SELECT count(*) FROM evren_v2.ci") == [(2,)]
+
+
+# --- kullanım ölçümü (ADR-0020) -------------------------------------------------------------------------------------
+
+def test_usage_measurement_with_real_fdw(world):
+    """Üretici ajanı giriş rolüne yalnız gözlemci olarak üye olur (SET yok); tüketicinin okuması son okuma olarak görünür,
+    oturum kapansa da kaybolmaz; ajanın kendi yoklaması sayılmaz; orkestratöre sorgu metni ve veri gitmez. Eski rollerde
+    görünürlük ilk kimlik yenilemesinde gelir."""
+    w, dbs, roles = world, world["dbs"], world["roles"]
+    grc, _ = grc_producer(w)
+    itsm, _ = itsm_consumer(w)
+    grc.once(catalog=True)
+    spec = {"consumer": "itsm", "producer": "grc", "env": "uretim", "schema": "grc_share_v1",
+            "selection": {"risk": ["risk_id", "title", "status"]},
+            "purpose": "Olay kaydında ilgili GRC riskini göstermek (ITSM olay modülü)"}
+    rid = request(w, "create", spec=spec)
+    assert all(r["ok"] for r in drive(itsm, grc)) and detail(w, rid)["status"] == "done"
+    sub_id = detail(w, rid)["subscription_id"]
+    with psycopg.connect(db_url(dbs["grc"])) as c:
+        can = c.execute("SELECT pg_has_role(%s, 'esm_share_itsm', 'USAGE'), pg_has_role(%s, 'esm_share_itsm', 'SET')",
+                        (roles["ag_grc"], roles["ag_grc"])).fetchone()
+    assert can == (True, False)
+
+    def role_usage():
+        assert grc.sample_usage(force=True)
+        return next(r for r in usage.report(grc.cfg, grc.state)["roles"] if r["role"] == "esm_share_itsm")
+
+    def consumer_session(tag: bool):
+        c = psycopg.connect(db_url(dbs["itsm"]), autocommit=True)
+        if tag:
+            c.execute(sqlgen.probe_tag().as_string(c).replace(", true)", ", false)"))
+        c.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(roles["itsm_reader"])))
+        assert c.execute("SELECT count(*) FROM grc.risk").fetchone() == (2,)
+        return c                                       # açık kalır: üreticideki FDW oturumu yaşar
+
+    # Yalnız yoklamalar: oturum ve okuma görünmez.
+    itsm.once(catalog=True)
+    probe = consumer_session(tag=True)
+    first = role_usage()
+    assert first["visible"] and first["sessions"] == 0 and first["last_read"] is None and first["since"]
+    # Tüketici uygulaması okur: son okuma görünür; oturum kapansa da kaybolmaz.
+    app = consumer_session(tag=False)
+    seen = role_usage()
+    assert seen["sessions"] == 1 and seen["last_read"]
+    app.close()
+    probe.close()
+    grc.once(catalog=True)
+    u = w["admin"].get(f"/api/subscriptions/{sub_id}").json()["usage"]
+    assert u["state"] == "seen" and u["days"] == 0 and u["last_read_at"]
+    text = orchestrator_text(w["orc_db"])
+    assert "Yedekleme eksik" not in text and "DECLARE" not in text and "FETCH" not in text
+
+    # Bu sürümden önce açılmış rol (ajan gözlemci değil): ölçülmüyor; ilk kimlik yenilemesi görünürlüğü getirir.
+    _admin_exec(dbs["grc"], f'REVOKE esm_share_itsm FROM "{roles["ag_grc"]}" GRANTED BY "{roles["ag_grc"]}"')
+    grc.once(catalog=True)
+    assert w["admin"].get(f"/api/subscriptions/{sub_id}").json()["usage"]["state"] == "hidden"
+    rid_rot = request(w, "rotate", subscription_id=sub_id, justification="Ölçüm görünürlüğü")
+    assert all(r["ok"] for r in drive(itsm, grc)) and detail(w, rid_rot)["status"] == "done"
+    grc.once(catalog=True)
+    u = w["admin"].get(f"/api/subscriptions/{sub_id}").json()["usage"]
+    assert u["state"] == "seen" and u["last_read_at"]                    # son okuma korunur
+    assert read_as(dbs["itsm"], roles["itsm_reader"], "SELECT count(*) FROM grc.risk") == [(2,)]
 
 
 # --- sözleşme sürüm geçişi (ADR-0018) -----------------------------------------------------------------------------

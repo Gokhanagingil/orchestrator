@@ -43,6 +43,7 @@ class AgentConfig:
     producer: ProducerConfig = ProducerConfig()
     poll_seconds: int = 5
     catalog_minutes: int = 15
+    usage_seconds: int = 60                          # üreticide kullanım örneği aralığı (ADR-0020)
 
 
 def _secret(path: str, label: str, strict: bool) -> str:
@@ -108,6 +109,9 @@ def from_dict(doc: dict[str, Any], *, base: Path | None = None, strict_permissio
     except (OSError, ValueError, signing.SignatureError) as exc:
         raise ConfigError(f"Orkestratör açık anahtarı okunamadı: {exc}") from exc
     intervals = doc.get("intervals") or {}
+    usage_seconds = int(intervals.get("usage_seconds", 60))
+    if not 10 <= usage_seconds <= 900:
+        raise ConfigError("intervals.usage_seconds 10 ile 900 arasında olmalı.")
     return AgentConfig(
         agent_id=str(need(doc, "agent_id", "")), app=app, env=env, orchestrator_url=url,
         token=_secret(rel(need(orc, "token_file", "orchestrator.")), "Belirteç", strict_permissions),
@@ -115,4 +119,5 @@ def from_dict(doc: dict[str, Any], *, base: Path | None = None, strict_permissio
         database_url=_secret(rel(need(db, "url_file", "database.")), "Veritabanı adresi", strict_permissions),
         state_dir=rel(doc.get("state_dir") or "state"), ca_file=rel(orc["ca_file"]) if orc.get("ca_file") else None,
         consumer_enabled=bool(cons.get("enabled", True)), reader_roles=readers, producer=producer,
-        poll_seconds=int(intervals.get("poll_seconds", 5)), catalog_minutes=int(intervals.get("catalog_minutes", 15)))
+        poll_seconds=int(intervals.get("poll_seconds", 5)), catalog_minutes=int(intervals.get("catalog_minutes", 15)),
+        usage_seconds=usage_seconds)

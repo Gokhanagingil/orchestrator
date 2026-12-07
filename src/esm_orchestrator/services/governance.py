@@ -52,8 +52,10 @@ SPECS: dict[str, Spec] = {
         "Eşiği büyütmek uyarıyı geciktirir (gevşetme).",
         (Field("credential_max_age_days", "FDW parolasının en çok yaşı", "number", 30, 730, "gün"),
          Field("agent_offline_minutes", "Ajan bu süre görünmezse çevrimdışı say", "number", 5, 1440, "dakika"),
-         Field("unused_contract_days", "Kullanılmayan sözleşme önerisi", "number", 7, 365, "gün")),
-        {"credential_max_age_days": 180, "agent_offline_minutes": 20, "unused_contract_days": 30}),
+         Field("unused_contract_days", "Kullanılmayan sözleşme önerisi", "number", 7, 365, "gün"),
+         Field("idle_subscription_days", "Okunmayan bağlantı önerisi", "number", 7, 365, "gün")),
+        {"credential_max_age_days": 180, "agent_offline_minutes": 20, "unused_contract_days": 30,
+         "idle_subscription_days": 30}),
     "agent_token": Spec(
         "agent_token", "Ajan belirteci",
         "Ajan süresinin son üçte birinde belirtecini kendisi yeniler. Süreyi uzatmak gevşetmedir; yeni süre bundan sonra "

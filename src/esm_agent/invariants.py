@@ -4,7 +4,8 @@ dışında bir şey yaptıramaz.
 - Tüketici: yalnız ``esm_`` önekli ve ajanın işaretlediği yabancı sunucular, yalnız işaretli (yönetilen) şemalar, yalnız
   ayarda izin verilen okuyucu rollere eşleme ve okuma yetkisi; var olan normal tabloya dokunulmaz.
 - Üretici: yalnız ayardaki önekli ve ajanın işaretlediği giriş rolleri; ayrıcalıklı role dokunulmaz; yalnız ayarda
-  izin verilen paylaşım şemaları; yetki yalnız SELECT (SQL şablonu başka yetki üretmez).
+  izin verilen paylaşım şemaları; yetki yalnız SELECT (SQL şablonu başka yetki üretmez). Ajanın kendisi giriş rolüne
+  INHERIT (16+'da SET FALSE) üye olur: yalnız oturum zamanlarını görmek için (ADR-0020); yeni yetki kazanmaz.
 - Ortam ve uygulama, ajanın kendi ayarıyla aynı olmalı.
 """
 from __future__ import annotations

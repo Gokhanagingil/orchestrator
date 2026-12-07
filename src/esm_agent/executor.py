@@ -69,6 +69,7 @@ def _run_sql(cfg: AgentConfig, connect: Callable[[], Any], state: State, ops: li
                 result["statements"] += len(stmts)
                 if op["op"] == "probe":
                     started = time.monotonic()
+                    conn.execute(sqlgen.probe_tag())
                     conn.execute(sqlgen.probe(op)[1])
                     conn.execute("RESET ROLE")
                     extra = {"probe": {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}}
@@ -119,6 +120,8 @@ def _render(cfg: AgentConfig, conn: Any, state: State, op: dict[str, Any]
         group = cfg.producer.login_group
         if group and not (info["exists"] and localdb.is_member(conn, op["role"], group)):
             stmts += sqlgen.share_login_group(op["role"], group)
+        if not (info["exists"] and localdb.observes(conn, op["role"])):     # kullanım ölçümü (ADR-0020)
+            stmts += sqlgen.share_role_observer(op["role"], conn.info.server_version)
         return stmts, {}, None
     simple = {"drop_foreign_table": sqlgen.drop_foreign_table, "grant_select": sqlgen.grant_select,
               "drop_server": sqlgen.drop_server, "share_grant": sqlgen.share_grant, "share_disable": sqlgen.share_disable}

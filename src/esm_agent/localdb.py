@@ -53,6 +53,12 @@ def role(conn: Any, name: str) -> dict[str, Any]:
             "managed": (row["note"] or "").startswith(names.MANAGED_MARK)}
 
 
+def observes(conn: Any, role: str) -> bool:
+    """Ajan rolün yetkilerini SET ROLE olmadan kullanabiliyor mu (oturum zamanlarını görmek için yeterli; ADR-0020)."""
+    row = conn.execute("SELECT pg_has_role(%s, 'USAGE') AS u", (role,)).fetchone()
+    return bool(row["u"])
+
+
 def is_member(conn: Any, member: str, group: str) -> bool:
     row = conn.execute("SELECT pg_has_role(%s, %s, 'MEMBER') AS m", (member, group)).fetchone()
     return bool(row["m"])

@@ -97,6 +97,12 @@ try {
   if (!(await page.locator('input[type=checkbox]:checked').count())) fail('geçiş sihirbazı eski seçimi getirmedi');
   step('sürüm geçişi: kapanış tarihi verildi, geçiş sihirbazı eski seçimle açıldı');
 
+  // Kullanım ölçümü (ADR-0020): bağlantı ekranında son okuma.
+  await page.goto(`${BASE}/#/baglanti/${migSid}`);
+  await page.getByText('Son okuma').waitFor();
+  await page.getByText(/\d{2}\.\d{2}\.\d{4}.* \(3 gün önce\)/).waitFor();
+  step('kullanım ölçümü: bağlantı ekranında son okuma');
+
   await page.goto(`${BASE}/#/yeni`);
   await page.getByLabel('Ortam').selectOption('uretim');
   await page.getByLabel('Veriyi okuyacak uygulama (tüketici)').selectOption('itsm');

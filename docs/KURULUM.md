@@ -345,6 +345,11 @@ systemd birimi ajanı kısıtlar: yetkisiz kullanıcı, salt okunur sistem, yaln
 sistem çağrıları sınırlı. Ajan katalogu (yalnız şema meta verisi) her 15 dakikada ve her başarılı işten hemen sonra
 gönderir. Sağlık yoklaması da aynı sıklıktadır. Panelde **Ajanlar** ekranı son görülme zamanını gösterir.
 
+Üretici ajanı ayrıca her `intervals.usage_seconds` (öntanımlı 60) saniyede giriş rollerinin oturumlarına bakar ve
+bağlantı başına son okuma zamanını katalogla gönderir (ADR-0020). Sorgu metni ve veri okunmaz. DBA'ya ek iş düşmez:
+genel üreticide ajan açtığı giriş rolüne kendisi gözlemci üye olur. Bu sürümden önce açılmış bağlantılarda ölçüm ilk
+kimlik yenilemesiyle başlar. Evren'de E-F10 gerekir.
+
 **Docker ile ajan** (genel bağdaştırıcı; Evren bağdaştırıcısı Evren aracına eriştiği için sunucuda önerilir):
 
 ```bash
@@ -666,6 +671,9 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | Kapanış tarihi: "en erken … olabilir" | Tüketicilere en az 90 gün tanınır (ADR-0018) | Daha uzak tarih verin; güvenlik gerekçesiyle erken kapanışı güvenlik onaylayıcısı verir |
 | Kapanış tarihi: "Önce yeni sürüm yayımlanmalı" | Aynı taban adlı daha yeni sürüm katalogda yok | Yeni şemayı açın, ajan ayarındaki `share_schemas` kapsasın, katalog gönderilsin |
 | Yeni sürüm bağlantısı yoklamada "permission denied for schema grc_share_v2" | DBA yeni şema için ajan yetki satırlarını çalıştırmadı (Evren'de: E-F9 yok) | Sözleşme ekranındaki satırları çalıştırın; talebi yeniden deneyin |
+| Bağlantı ekranında "Son okuma: Ölçülmüyor: üretici ajanı oturum zamanlarını göremiyor" | Bağlantı bu sürümden önce kuruldu (ajan giriş rolüne gözlemci üye değil) ya da Evren'de E-F10 yok | Kimlik yenileme talebi açın (genel üretici); Evren için E-F10 |
+| "Son okuma: Ölçülmüyor (üretici ajanı bildirmedi)" | Üretici ajanı eski sürüm ya da çevrimdışı | Ajanı güncelleyin; **Ajanlar** ekranında son görülmeye bakın |
+| "N gündür okuma görülmedi" ama tüketici kullandığını söylüyor | Kısa süren oturumlar (ör. dakikalık iş) örnekler arasında kalıyor | Öneriyi gerekçeyle kapatın; gerekirse `usage_seconds`'ı küçültün (en az 10) |
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 
 ---

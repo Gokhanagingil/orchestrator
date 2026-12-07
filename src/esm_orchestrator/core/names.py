@@ -14,6 +14,11 @@ SHARE_SCHEMA = re.compile(r"^(?P<base>[a-z][a-z0-9_]{0,40})_v(?P<version>[1-9][0
 
 #: Ajanın üreticide açtığı giriş rollerinin öneki (genel bağdaştırıcı; Evren kendi önekini kullanır: evren_share_).
 PRODUCER_ROLE_PREFIX = "esm_share_"
+#: Evren aracının açtığı giriş rollerinin öneki (E-F1).
+EVREN_ROLE_PREFIX = "evren_share_"
+#: Ajanın kendi yoklamalarında üreticiye giden FDW oturumunun adı (``postgres_fdw.application_name``, PostgreSQL 15+).
+#: Üreticideki kullanım ölçümü bu oturumları saymaz (ADR-0020).
+PROBE_APPLICATION = "esm-agent-yoklama"
 #: Tüketicide ajanın açtığı yabancı sunucuların öneki.
 SERVER_PREFIX = "esm_"
 #: Yönetilen şemaların açıklamasındaki işaret (ajan yalnız bu işaretli şemalarda yabancı tablo açar ya da siler).

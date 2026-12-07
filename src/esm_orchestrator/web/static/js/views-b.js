@@ -164,7 +164,7 @@ export async function subscriptionDetail(main, route) {
     h('div', { class: 'grid two' },
       section('Tanım', kv([['Paylaşım şeması', spec.schema], ['Yerel şema', spec.local_schema], ['Okuyucu roller', (spec.reader_roles || []).join(', ')],
         ['Amaç', spec.purpose], ['Kimlik doğrulama', spec.auth === 'cert' ? 'Kurum sertifikası' : 'SCRAM (parola tüketicide üretilir)'],
-        ['Parola yenileme', fmtDate(hl.credential_rotated_at)], ['Bağlantı sınırı', spec.connection_limit]]),
+        ['Parola yenileme', fmtDate(hl.credential_rotated_at)], ['Bağlantı sınırı', spec.connection_limit], ['Son okuma', usageText(s.usage)]]),
       h('h3', {}, 'Seçilen sütunlar'), h('ul', { class: 'plain' }, Object.entries(spec.selection || {}).map(([o, cols]) => h('li', {}, h('strong', {}, o), `: ${cols.join(', ')}`)))),
       section('Sağlık ve sapma', hl.drift.length ? h('div', { class: 'stack' }, hl.drift.map((d) => h('div', { class: `notice ${{ error: 'bad', warning: 'warn' }[d.severity] || 'info'}` }, d.message)))
         : h('div', { class: 'notice ok' }, live ? 'Onaylı tanım ile veritabanlarındaki durum aynı.' : 'Bağlantı etkin değil.'),
@@ -175,6 +175,18 @@ export async function subscriptionDetail(main, route) {
   const op = route.query.get('islem');
   if (op === 'rotate' && canAct && live) newRequest('rotate', id, 'Kimlik bilgisini yenile', 'Yeni parola tüketici ajanında üretilir.');
   if (op === 'revoke' && canAct && live) newRequest('revoke', id, 'Bağlantıyı kes', 'Önce üreticide erişim kapanır.', true);
+}
+
+// Kullanım ölçümü (ADR-0020): üretici ajanı açık FDW oturumlarından ölçer; "görülmedi" "okunmadı" demek değildir.
+function usageText(u) {
+  const note = 'Üretici ajanı açık oturumlardan ölçer; çok kısa süren oturumlar görülmeyebilir.';
+  const text = {
+    hidden: 'Ölçülmüyor: üretici ajanı oturum zamanlarını göremiyor',
+    stale: `Ölçüm güncel değil (son bildirim ${fmtDate(u?.reported_at)})`,
+    seen: `${fmtDate(u?.last_read_at)} (${u?.days ? `${u.days} gün önce` : 'bugün'})`,
+    not_seen: `${day(u?.observed_since)} tarihinden beri okuma görülmedi`,
+  }[u?.state] || 'Ölçülmüyor (üretici ajanı bildirmedi)';
+  return h('span', { title: note }, text);
 }
 
 function migrationBanner(m, id, canAct) {

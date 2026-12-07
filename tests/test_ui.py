@@ -114,9 +114,12 @@ def _seed_version_migration(conn) -> None:
             "selection": {obj["name"]: cols}, "local_schema": "grc", "reader_roles": ["itsm_app"], "connection_limit": 10,
             "auth": "scram", "purpose": "Olay ekranında ilgili riski göstermek (ITSM olay modülü)", "scope": {}}
     itsm_test = catalog.find_instance(conn, "itsm", "test")
-    conn.execute("INSERT INTO orc.subscription (consumer_instance, contract_id, status, spec, applied_spec, health, "
-                 "created_by) VALUES (%s, %s, 'active', %s, %s, 'ok', 'kurulum')",
-                 (itsm_test["id"], v1["id"], json.dumps(spec), json.dumps(spec)))
+    sid = conn.execute("INSERT INTO orc.subscription (consumer_instance, contract_id, status, spec, applied_spec, health, "
+                       "created_by) VALUES (%s, %s, 'active', %s, %s, 'ok', 'kurulum') RETURNING id",
+                       (itsm_test["id"], v1["id"], json.dumps(spec), json.dumps(spec))).fetchone()["id"]
+    # Kullanım ölçümü (ADR-0020): üretici ajanı 3 gün önce okuma görmüş.
+    conn.execute("INSERT INTO orc.subscription_usage (subscription_id, visible, sessions, last_read_at, observed_since) "
+                 "VALUES (%s, true, 1, now() - interval '3 days', now() - interval '20 days')", (sid,))
 
 
 @requires_pg

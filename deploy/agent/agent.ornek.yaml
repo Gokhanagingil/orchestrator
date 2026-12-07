@@ -29,3 +29,4 @@ producer:
 intervals:
   poll_seconds: 5                                   # iş sorma aralığı
   catalog_minutes: 15                               # katalog ve sağlık yoklaması aralığı
+  usage_seconds: 60                                 # üreticide kullanım örneği aralığı (10–900; ADR-0020)

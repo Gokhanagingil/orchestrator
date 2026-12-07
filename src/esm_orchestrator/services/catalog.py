@@ -241,6 +241,9 @@ def ingest_snapshot(conn: Any, by: str, instance_id: int, snap: dict[str, Any]) 
             conn.execute("UPDATE orc.contract SET status = 'retired' WHERE id = %s", (row["id"],))
             summary["retired"].append(row["schema_name"])
     summary["health"] = _ingest_health(conn, by, inst, snap.get("health"))
+    if producer_side and "usage" in snap:
+        from . import usage  # döngüsel içe aktarmayı önler (usage → catalog)
+        summary["usage"] = usage.ingest(conn, inst, snap["usage"])
     total = len(summary["new"]) + len(summary["changed"]) + len(summary["retired"])
     audit.record(conn, by, "catalog_ingested", "instance", instance_id,
                  f"{inst['app']} · {inst['env']} katalogu alındı" + (f" ({total} sözleşmede değişiklik)" if total else ""),

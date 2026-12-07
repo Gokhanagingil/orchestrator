@@ -275,7 +275,8 @@ def test_setting_change_notifies_deciders_only(env):
     admin = client(env)
     login(admin, "yonetici", ADMIN_PW)
     r = admin.post("/api/settings/insights/changes", json={
-        "value": {"credential_max_age_days": 400, "agent_offline_minutes": 30, "unused_contract_days": 30},
+        "value": {"credential_max_age_days": 400, "agent_offline_minutes": 30, "unused_contract_days": 30,
+                  "idle_subscription_days": 30},
         "reason": "Parola yaşı eşiği gevşesin (deneme)"})
     assert r.status_code == 201, r.text
     run(env, Channels())

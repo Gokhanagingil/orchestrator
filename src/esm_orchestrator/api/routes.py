@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import ratelimit, sessions
-from ..services import agents, catalog, dispatch, export, governance, identity, migration, requests
+from ..services import agents, catalog, dispatch, export, governance, identity, migration, requests, usage
 from ..services.errors import ServiceError, forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -255,7 +255,7 @@ def subscription_detail(sub_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]
         raise not_found("Bağlantı")
     history = ctx.conn.execute("SELECT id, kind, status, requested_by, created_at FROM orc.change_request "
                                "WHERE subscription_id = %s ORDER BY id DESC", (sub_id,)).fetchall()
-    return {**row, "requests": history, "migration": migration.brief(ctx.conn, row)}
+    return {**row, "requests": history, "migration": migration.brief(ctx.conn, row), "usage": usage.brief(ctx.conn, row)}
 
 
 @router.get("/subscriptions/{sub_id}/migration")

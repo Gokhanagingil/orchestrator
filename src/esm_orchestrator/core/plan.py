@@ -38,7 +38,7 @@ class Plan:
 def producer_role(sub: Subscription, producer: Instance) -> str:
     """Üreticideki giriş rolü: tüketici ve sözleşme sürümü başına bir tane (ADR-0018). İki sürüm aynı rolü paylaşsaydı
     yeni sürümün kurulumu rolün parolasını değiştirip eski sürümü koparır, eskisinin kesilmesi yenisini kapatırdı."""
-    prefix = "evren_share_" if producer.adapter == "evren" else producer.role_prefix
+    prefix = names.EVREN_ROLE_PREFIX if producer.adapter == "evren" else producer.role_prefix
     return names.producer_role(sub.consumer, prefix, sub.version)
 
 

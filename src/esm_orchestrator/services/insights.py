@@ -19,6 +19,7 @@ from ..core import names
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
 from . import catalog, governance, migration
+from . import usage as usage_mod
 from .errors import forbidden, invalid, not_found
 from .requests import spec_to_sub
 
@@ -29,6 +30,7 @@ KIND_LABELS = {
     "no_agent": "Ajan yok", "tls": "TLS", "failed_request": "Başarısız talep", "waiting_agent": "Ajan bekleniyor",
     "orphan": "Sahipsiz bağlantı", "classification_review": "Veri sınıfı", "demo_account": "Demo hesabı",
     "unused_contract": "Kullanılmayan sözleşme", "agent_token": "Ajan belirteci", "contract_migration": "Sürüm geçişi",
+    "idle_subscription": "Okunmayan bağlantı",
 }
 DEFAULTS = governance.SPECS["insights"].defaults        # eşikler panelden dört gözle değişir (ADR-0011)
 
@@ -101,6 +103,9 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
     contracts: dict[int, Any] = {}
     successors: dict[int, Any] = {}
     instances = {r["id"]: r for r in catalog.list_instances(conn)}
+    measured = usage_mod.load(conn)
+    busy = {r["subscription_id"] for r in conn.execute(
+        "SELECT DISTINCT subscription_id FROM orc.change_request WHERE status IN ('pending', 'approved', 'applying')")}
     for s in _subscriptions(conn):
         if s["status"] not in ("active", "broken"):
             continue
@@ -121,8 +126,14 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
         # Sürüm geçişi (ADR-0018): sözleşmenin yeni sürümü yayımda.
         if s["contract_id"] not in successors:
             successors[s["contract_id"]] = migration.successor(conn, catalog.get_contract(conn, s["contract_id"]))
+        cut_suggested = False
         if successors[s["contract_id"]] is not None:
-            out += _migration(conn, s, sub, who, successors[s["contract_id"]], nm)
+            found = _migration(conn, s, sub, who, successors[s["contract_id"]], nm)
+            cut_suggested = any(f.action.get("type") == "revoke" for f in found)
+            out += found
+        # Okunmayan bağlantı (ADR-0020): kesme önerisi zaten varsa ya da talep açıksa tekrarlanmaz.
+        if s["status"] == "active" and sid not in busy and not cut_suggested and sid in measured:
+            out += _idle(s, sub, who, usage_mod.brief(conn, s, measured[sid], now), cfg["idle_subscription_days"])
         # Sapma: tüketici ve üreticideki gerçek durum.
         drifts = drift(conn, s, sub, contract, instances.get(s["producer_instance"]), snaps)
         breaking = [d for d in drifts if d.code.startswith("contract_")]
@@ -187,6 +198,25 @@ def _rules_subscriptions(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[s
                                f"health:{sid}:{s['health']}:{detail.get('code', '')}", sub.consumer, sid,
                                s["contract_id"]))
     return out
+
+
+def _idle(s: dict[str, Any], sub: Any, who: str, info: dict[str, Any], threshold: int) -> list[Finding]:
+    """Bilgi düzeyi: ölçüm "en az" bilgisidir, karar tüketici sahibinindir. Son okuma parmak izine girer: kapatılan öneri,
+    bağlantı yeniden okunup sonra yine boşta kalırsa yeniden açılır."""
+    if not usage_mod.idle(info, threshold):
+        return []
+    since = info["observed_since"]
+    if info["state"] == "not_seen":
+        title, seen = f"{who}: {info['observed_days']} gündür okuma görülmedi", "hiç okuma görülmedi"
+    else:
+        title = f"{who}: {info['days']} gündür okunmuyor"
+        seen = f"son okuma {info['last_read_at']:%d.%m.%Y}"
+    body = (f"Üretici ajanı bu bağlantının oturumlarını {since:%d.%m.%Y} tarihinden beri izliyor; {seen}. Ayda bir "
+            "çalışan iş ya da çok kısa süren oturumlar görülmemiş olabilir. Ben olsam: tüketici sahibine sorar, gerçekten "
+            "kullanılmıyorsa bağlantıyı keserdim; açık duran erişim gereksiz risktir. Gerekirse yeniden istemek kolaydır.")
+    last = info["last_read_at"].date().isoformat() if info.get("last_read_at") else "yok"
+    return [Finding("idle_subscription", "info", title, body, f"idle:{s['id']}:{last}", sub.consumer, s["id"],
+                    s["contract_id"], {"type": "revoke"})]
 
 
 def _migration(conn: Any, s: dict[str, Any], sub: Any, who: str, succ: dict[str, Any], nm: dict[str, str]) -> list[Finding]:

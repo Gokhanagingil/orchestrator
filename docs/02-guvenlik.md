@@ -157,3 +157,13 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Yeniden adlandırılan sütunun sessizce yanlış eşlenmesi | Ad tahmini yok; eski ad "yok", yeni ad "eklenen" olarak gösterilir, seçimi kişi yapar | `test_column_map_marks_removed_changed_restricted_and_added` |
 | Bileşen envanteri olmadan açığa geç tepki | Her koşuda CycloneDX SBOM (sürüm, özet, ağaç, taban imaj); kilit dosyasıyla bire bir | `test_components_match_the_lock_files_with_hashes`, `test_dependency_graph_is_closed_and_rooted_at_the_app` |
 
+## Tehditler ve önlemler (kullanım ölçümü, ADR-0020)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Ölçümle iş verisinin ya da sorgu metninin orkestratöre gitmesi (FDW sorgusu tüketicinin süzgeç değerlerini taşıyabilir) | Ajan SQL'i yalnız rol adı, görünürlük, oturum sayısı ve en son `query_start`'ı seçer; sorgu metni ve istemci adresi okunmaz | `test_agent_sample_keeps_last_read_and_restarts_observation_on_gaps` (SQL'de sorgu metni yok), `test_usage_measurement_with_real_fdw` (orkestratörde veri ve `DECLARE`/`FETCH` yok) |
+| Ajanın gözlem için fazla yetki alması | `pg_read_all_stats` yerine yalnız açtığı giriş rolüne üyelik; 16+'da `SET FALSE` (role bürünemez); rolün yetkisi ajanın zaten verdiği SELECT; üyelik imzalı, dört gözlü planla | `test_usage_measurement_with_real_fdw` (`USAGE` var, `SET` yok), `test_sql_templates_for_observer_membership_and_probe_tag` |
+| Yanlış "okunmuyor" önerisiyle kullanılan bağlantının kesilmesi | Öneri bilgi düzeyinde, kesintisiz gözlem ve güncel, görünür ölçüm ister; metin örneklemenin sınırını söyler; kesme yine dört gözlü talep; yoklama sayılmaz | `test_ingest_view_and_idle_suggestion`, `test_brief_states_and_idle_rule` |
+| Sahte ya da biçimsiz kullanım raporu (ele geçmiş ajan) | Yalnız kayıtlı ajanın katalogu; rol adı plandaki giriş rolüyle eşleşmeli; biçimsiz öğe ve gelecek zaman yok sayılır; son okuma yalnız ileri gider. Etkisi bir bilgi önerisiyle sınırlı | `test_report_validation_ignores_malformed_items` |
+| Tüketicinin okumalarını yoklama adıyla gizlemesi | Yalnız kendini "okunmuyor" gösterir; zararı kendisine (kesme önerisi), karar yine insanda | tasarım (ADR-0020) |
+

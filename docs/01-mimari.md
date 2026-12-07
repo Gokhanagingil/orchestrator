@@ -33,7 +33,7 @@ orkestratörden geçmez: tüketici veritabanı üretici veritabanına doğrudan 
 | API | Oturum, yetki, CSRF; katalog, talep, onay, plan, ajan uçları | FastAPI |
 | Çekirdek (`esm_orchestrator.core`) | Saf alan mantığı: doğrulama, plan, Türkçe açıklama, SQL önizleme, sapma, öneri, katılım analizi, veri sınıfı tahmini | Python, G/Ç yok |
 | Orkestratör veritabanı | İstenen durum, talepler, işler, anlık görüntüler, öneriler, denetim izi | PostgreSQL 16 (`orc` şeması) |
-| Ajan (`esm_agent`) | Planı doğrular ve uygular, katalog anlık görüntüsü ve sağlık ölçümü gönderir | Python, psycopg, cryptography |
+| Ajan (`esm_agent`) | Planı doğrular ve uygular, katalog anlık görüntüsü, sağlık ölçümü ve (üreticide) bağlantı başına son okuma zamanı gönderir (ADR-0020) | Python, psycopg, cryptography |
 | Bildirim işçisi (ADR-0014) | Sunucu içinde arka plan görevi: öneri motorunu ve bildirimleri yeniler, giden kutusunu kurumun SMTP sunucusuna ve Teams/webhook adresine gönderir (orkestratörden dışarı giden tek bağlantı); hakkı dolmuş deneme sınırı satırlarını siler (ADR-0016) | Standart kitaplık (`smtplib`, `urllib`) |
 
 ## Akışlar

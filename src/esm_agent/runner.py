@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from . import __version__, executor, keys, snapshot
+from . import __version__, executor, keys, snapshot, usage
 from .config import AgentConfig
 from .errors import AgentError, classify
 from .state import State
@@ -31,6 +31,7 @@ class Agent:
         self.connect = connect or self._connect
         self.state = state or State(cfg.state_dir)
         self._last_catalog = 0.0
+        self._last_usage = 0.0
         self._load_token()
 
     # --- belirteç (ADR-0012) -------------------------------------------------------------------------------------------
@@ -86,9 +87,27 @@ class Agent:
                 log.warning("%s", exc)
         return out
 
+    def sample_usage(self, *, force: bool = False) -> bool:
+        """Üreticide kullanım örneği (ADR-0020): ``usage_seconds`` aralıkla; hata ajanın işini durdurmaz."""
+        if not self.cfg.producer.enabled or (
+                not force and time.monotonic() - self._last_usage < self.cfg.usage_seconds):
+            return False
+        self._last_usage = time.monotonic()
+        try:
+            with self.connect() as conn:
+                return usage.try_sample(self.cfg, conn, self.state)
+        except psycopg.Error as exc:
+            log.warning("kullanım ölçümü için veritabanına bağlanılamadı: %s", type(exc).__name__)
+            return False
+
     def send_catalog(self) -> dict[str, Any]:
         with self.connect() as conn:
             snap = snapshot.take(self.cfg, conn)
+            if self.cfg.producer.enabled:
+                usage.try_sample(self.cfg, conn, self.state)
+                self._last_usage = time.monotonic()
+        if self.cfg.producer.enabled:
+            snap["usage"] = usage.report(self.cfg, self.state)
         out = self.transport.request("POST", "/agent/v1/catalog", {"snapshot": snap})
         self._last_catalog = time.monotonic()
         return out
@@ -120,6 +139,8 @@ class Agent:
         due = catalog if catalog is not None else (
             any(j.get("ok") for j in jobs) or time.monotonic() - self._last_catalog > self.cfg.catalog_minutes * 60)
         cat = self.send_catalog() if due else None
+        if cat is None:
+            self.sample_usage()
         return {"catalog": cat, "jobs": jobs}
 
     def run_forever(self) -> None:  # pragma: no cover - süreç döngüsü
