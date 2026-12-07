@@ -165,6 +165,14 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
       denendi.
   - Testler: 212 (ayar yönetişimi 4, belirteç 7, anahtar yenileme 8; tarayıcı testinde ajan kaydı, ayar önerisi →
     başka kişinin onayı ve imza anahtarı bölümü). Güvenlik taramaları temiz (bandit, pip-audit, npm audit, gitleaks).
+  - **CI düzeltmesi (dürüst not):** CI'daki test işi Adım 2'den beri kırmızıydı ve ben yalnız yerel sonuca bakıyordum.
+    - Neden kodda değil, test ortamındaydı: CI'daki PostgreSQL servis konteynerinde TLS kapalıydı, gerçek FDW
+      testleri ise `sslmode=require` ile bağlanıyor.
+    - Yerelde aynı konteyneri kurunca ikinci fark çıktı: resmî imaj `127.0.0.1`'e `trust` veriyor, `postgres_fdw` ise
+      süper kullanıcı olmayan rolden parola ister.
+    - CI artık PostgreSQL 16'yı kurulum paketiyle aynı özetle, TLS açık ve TCP'de `scram-sha-256` ile başlatıyor.
+      Testler gevşetilmedi; FDW'nin TLS ve SCRAM ile kurulması CI'da da sınanıyor.
+    - Aynı koşulda yerelde 212/212 geçti. Güvenlik ve imaj işleri baştan beri yeşildi.
 
 ## Bilinen eksikler
 
@@ -174,8 +182,6 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
-- Tarayıcı testinin CI'daki ilk koşusu bu adımın gönderiminde görülecek (yerelde yeşil; CI'da bağımlılıklar
-  `playwright install --with-deps` ile işletim sistemi paketlerini de kurar).
 - İmaj imzası ve SBOM yok; sızmış parola denetimi yok.
 - Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.

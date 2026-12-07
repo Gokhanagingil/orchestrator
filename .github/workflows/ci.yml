@@ -8,18 +8,19 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine@sha256:f377d590e5474681d4d7838635031a2b50647923b7abfa803ce9b5ff35d5c663   # GRC ile aynı özet
-        env:
-          POSTGRES_PASSWORD: ci-only-not-a-secret
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       ORC_TEST_PG: postgresql://postgres:ci-only-not-a-secret@127.0.0.1:5432/postgres
       ORC_REQUIRE_BROWSER: "1"        # tarayıcı testi CI'da atlanmaz
     steps:
+      # Gerçek kurulumdaki gibi: TLS açık (FDW sslmode=require ile bağlanır) ve TCP'de scram-sha-256 (postgres_fdw süper
+      # kullanıcı olmayan rolden parola ister). Servis konteyneri sunucu argümanı alamadığı için adımda başlatılır; imaj
+      # kurulum paketiyle aynı özet (deploy/compose.yaml), GRC ile aynı ana sürüm (16).
+      - name: PostgreSQL 16 (TLS, scram-sha-256)
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=ci-only-not-a-secret \
+            -e POSTGRES_INITDB_ARGS="--auth-host=scram-sha-256 --auth-local=trust" \
+            postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37 \
+            -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -36,6 +37,10 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" npx --no-install playwright install --with-deps chromium
       - name: Lint
         run: ruff check src tests
+      - name: PostgreSQL hazır mı
+        run: |
+          for i in $(seq 1 60); do docker exec pg pg_isready -U postgres -h 127.0.0.1 && exit 0; sleep 1; done
+          docker logs pg; exit 1
       - name: Testler (birim + PostgreSQL + gerçek postgres_fdw)
         run: python -m pytest
   security:
