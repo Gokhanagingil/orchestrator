@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
 arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
-sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+sızmış parola denetimi, paylaşımlı deneme sınırı, KVKK ve denetim dışa aktarımı, sözleşme sürüm geçişi, SBOM, kullanım ölçümü, ajan mTLS seçeneği, veri sınıfı düşürmenin dört gözü, sahip kararının tabanı, canlıya hazırlık ve geri yükleme sınaması). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -386,6 +386,40 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
       - kaynağa dönüş (hemen ve onaylı);
       - tabansız eski kararın doldurulması ve geçersiz beyanın reddi.
     - Tarayıcı: sahip kararı olan sütunda "kaynak … bildiriyor" ve "(kaynak)" seçeneği.
+- **Adım 18 (07.12.2026): canlıya hazırlık: dört gözün işletilebilirliği ve geri yükleme sınaması (ADR-0024).**
+  - **Açık:** dört göz kuraldı ama işleyip işlemediğine bakılmıyordu.
+    - Demo hesap onaylayıcı sayılıyordu. Tek güvenlik onaylayıcısı `demo.onayci` iken uyarı çıkmıyordu; canlıda demo
+      kapalı olacağı için bütün üretim talepleri takılırdı.
+    - Sahipsiz uygulama, kendi talebini açan tek sahip ya da tek güvenlik onaylayıcısı sessizce tıkanıyordu. Takılan
+      talep gölge süreç doğurur.
+    - KURULUM'da yedek alma vardı, geri yükleme yordamı yoktu ve hiç denenmemişti.
+  - **Karar:**
+    - Kural yeniden yazılmadı. Onay kuralının kendisiyle (`requirement`, `capacities`) her uygulama, ortam, tüketici,
+      talep türü ve talebi açabilecek her kişi denenir. Politika panelden değişince denetim de değişir.
+    - Demo hesaplar sayılmaz. Bir tıkanmayı bugün yalnız demo hesap aşıyorsa satırda ayrıca yazar.
+    - Sonuç nedenine indirgenir, satır başına "Ne yapmalı" vardır. İlk denemede örnek kurulumda sekiz satır çıktı;
+      nedene göre gruplayınca iki satır kaldı.
+    - Nerede görünür: Yönetim → Canlıya hazırlık (en üstte), `check` (`! Dört göz: …`, çıkış kodunu değiştirmez),
+      girişte kısa uyarı, `GET /api/readiness` (yönetici, güvenlik onaylayıcısı, denetçi).
+    - Hesap uyarıları: gerçek güvenlik onaylayıcısı yok ya da yalnız demo; demo etkin; yönetici ya da onaylayıcı ilk
+      parolasını değiştirmedi ya da parolası sızmış listede; tek platform yöneticisi.
+  - **Geri yükleme:** yordam KURULUM §9'a yazıldı ve CI'da sınanıyor. Araçlar belgedeki gibi veritabanı konteynerinde
+    çalışır; parola komut satırına yazılmaz. Denetlenenler:
+    - zincir ve son özet aynı, bütün tabloların satır sayısı aynı, bekleyen göç yok;
+    - değiştirilemezlik tetiği çalışıyor, zincir kaldığı yerden sürüyor, kişi aynı parolayla giriyor;
+    - değiştirilmiş kaydı `audit verify` yakalıyor.
+  - **Bu hangi uygulamanın işi?** Orkestratörün: dört göz ve denetim izi onun kuralıdır. Kişileri atamak kurumun
+    kararıdır; orkestratör yalnız eksiği gösterir. Evren ve GRC'de iş yok.
+  - **Örnek kurulumda görünen:** "Evren CMDB: uygulamanın sahibi yok" ve "GRC Platformu, ITSM: tek sahibi yonetici …
+    gerçek güvenlik onaylayıcısı yok". Bugün ikisini de demo hesap aşıyor; canlıdan önce gerçek kişi atanmalı.
+  - **Testler:** 347, atlanan yok.
+    - Birim 7: sağlıklı kurulum, sahipsiz uygulama, tek sahip, tek güvenlik onaylayıcısı, ayrı kişi politikası,
+      kesmede tüketici sahibi politikası, ortamların karışmaması.
+    - PostgreSQL ve API 4:
+      - yetki, iki satır, kişiler atanınca kalkma, parola uyarısı, giriş uyarısı;
+      - üretim kipi ve ayrı kişi politikası;
+      - geri yükleme ve değiştirilmiş yedek.
+    - `check` satırları; tarayıcıda Canlıya hazırlık.
 
 ## Bilinen eksikler
 
@@ -409,6 +443,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   yenilemesiyle başlar.
 - Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
+- Geri yükleme sınaması sentetik veriyle CI'dadır; kurumun gerçek yedeği pilotta bir kez geri yüklenmeli. Hazırlık
+  denetimi kişinin izinde olduğunu bilmez.
 
 ## Sıradaki adımlar (sırayla; ayrıntı YOL_HARITASI.md)
 

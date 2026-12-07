@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 07.12.2026 (Adım 17). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 18). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -27,6 +27,7 @@ sahibine yazılır.
 | Veri sınıfı düşürmenin dört gözü, sınıf mandalı, sahip kararının tabanı (ADR-0022, ADR-0023) | Tamam | Birim, PostgreSQL (panel, üretici beyanı, tahmin, yeni sürüm, kaynağın sıkılaşması), tarayıcı | Sınıfın kaynağı Evren'de E-F6, GRC'de G-F9 |
 | Sözleşme sürüm geçişi: yan yana yeni bağlantı, kapanış tarihi (ADR-0018) | Tamam | Birim, API, gerçek `postgres_fdw` ile v1 → v2 (genel üretici ve Evren), tarayıcı | Evren'de E-F9; gerçek ortamda denenmedi |
 | Kullanım ölçümü: son okuma, okunmayan bağlantı önerisi, geçiş ekranında son okuma (ADR-0020) | Tamam | Birim, PostgreSQL, gerçek `postgres_fdw` (yoklama ayıklama, eski rolde yenilemeyle açılma), tarayıcı | Evren'de E-F10; örnekleme kısa oturumları kaçırabilir |
+| Canlıya hazırlık: dört gözün işletilebilirliği, yedekten geri yükleme sınaması (ADR-0024) | Tamam | Birim (bütün talep durumları), PostgreSQL, CI'da konteyner araçlarıyla geri yükleme, tarayıcı | Kişileri kurum atar; gerçek yedek pilotta bir kez geri yüklenmeli |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası ve kayıt defteri (proje sahibinin kararı) |
 | SBOM (CycloneDX 1.5, ADR-0019) | Tamam | CI yapıtı; kilit dosyasıyla bire bir test | Taban imajın işletim sistemi paketleri yok |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
@@ -74,6 +75,13 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    *Orkestratörün işi.*
 2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 18, 07.12.2026):
+
+- canlıya hazırlık: dört göz bugünkü kişilerle bütün talep durumlarında denenir (demo hesaplar sayılmaz); tıkanma
+  nedenine göre tek satır ve "ne yapmalı" (Yönetim, `check`, giriş uyarısı); yönetici ve onaylayıcı parola uyarıları
+  (ADR-0024),
+- yedekten geri yükleme yordamı KURULUM §9'a yazıldı ve CI'da her çalıştırmada sınanıyor ("Ben olsam" 9).
 
 Bitti (Adım 17, 07.12.2026):
 
@@ -178,11 +186,13 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
    Orkestratör iş verisi görmez; ele geçirilse bile ajanların yerel değişmezleri onu sınırlar. Ayrı tutmak bu sınırı
    korur.
 7. **Demo onaylayıcıyı ilk gerçek bağlantıdan önce kapatırdım** ve en az iki gerçek onaylayıcı atardım: biri uygulama
-   tarafından, biri güvenlikten. Dört göz ancak gerçek iki kişiyle anlam taşır.
+   tarafından, biri güvenlikten. Dört göz ancak gerçek iki kişiyle anlam taşır. **Yönetim → Canlıya hazırlık** boş
+   görünmeden canlıya geçmezdim (ADR-0024).
 8. **Öneri ekranını haftalık 15 dakikalık bir rutine bağlardım.** Kapatılan öneriler gerekçeli kalır, böylece denetimde
    "neden görmezden gelindi?" sorusunun yanıtı hazırdır.
 9. **Yedekten geri yüklemeyi canlıdan önce bir kez denerdim.** Denenmemiş yedek yedek sayılmaz. Geri yüklemeden sonra
-   `audit verify` ile zincir doğrulanır.
+   `audit verify` ile zincir doğrulanır. Yordam KURULUM §9'da; CI onu sentetik veriyle her çalıştırmada sınıyor
+   (ADR-0024), ama kurumun gerçek yedeği pilotta bir kez geri yüklenmeli.
 10. **ITSM'in değişiklik süreciyle birleştirmeyi (I-F2) ikinci faza koyardım,** ilk faza değil. Önce bağlantı mekanizması
     gerçek ortamda kanıtlanmalı; onay kanalını değiştirmek ondan sonra kolaydır.
 11. **İmza anahtarını canlıdan önce bir kez yenilerdim** (KURULUM.md §9). Yedek gibi, denenmemiş yenileme de acil

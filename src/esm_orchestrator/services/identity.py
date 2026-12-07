@@ -242,14 +242,11 @@ def list_users(conn: Any) -> list[dict[str, Any]]:
 
 
 def warnings(conn: Any, allow_demo: bool) -> list[str]:
-    """Kurulum uyarıları: panelde ve hazırlık denetiminde gösterilir (ADR-0006 sonuçlar)."""
-    out = []
-    approvers = conn.execute("SELECT count(*) AS n FROM orc.user_role r JOIN orc.user_account u USING (username) "
-                             "WHERE r.role = 'security_approver' AND NOT u.disabled").fetchone()["n"]
-    if approvers == 0:
-        out.append("Güvenlik onaylayıcısı tanımlı değil: üretim ve kişisel veri talepleri onaylanamaz.")
-    demos = [r["username"] for r in conn.execute("SELECT username FROM orc.user_account WHERE is_demo AND NOT disabled")]
-    if demos and allow_demo:
-        out.append(f"Demo hesabı etkin ({', '.join(demos)}). Canlı kullanımdan önce kapatın ya da gerçek onaylayıcı "
-                   "tanımlayın.")
+    """Girişte yöneticiye ve güvenlik onaylayıcısına gösterilen kısa uyarılar; ayrıntı Yönetim → Canlıya hazırlık."""
+    from .readiness import accounts, four_eyes
+    out = [a["text"] for a in accounts(conn, allow_demo) if a["kind"] in ("security", "demo")]
+    eyes = four_eyes(conn, allow_demo)
+    if eyes:
+        out.append(f"Dört göz {len(eyes)} durumda tıkalı: bu talepleri onaylayacak kimse yok. Ayrıntı: Yönetim → Canlıya "
+                   "hazırlık.")
     return out

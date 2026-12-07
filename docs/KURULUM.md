@@ -513,11 +513,31 @@ güncellenir. Ajan ile orkestratör aynı sürümde tutulmalıdır (işlem sözl
 | İmza anahtarı | `esm-keys` birimi ya da `ORC_SIGNING_KEY_FILE` | Kaybolursa kesintisiz yenileme yapılamaz: yeni anahtar üretilir ve **bütün ajanlara** yeni açık anahtar elle dağıtılır |
 | Sırlar (compose) | `esm-secrets` birimi | Kaybolursa veritabanı parolası `ALTER ROLE` ile yenilenir |
 
-Yedek dosyaları da sır gibi saklanır (`umask 077`). Geri yüklemeden sonra denetim zinciri doğrulanır:
+Yedek dosyaları da sır gibi saklanır (`umask 077`). Yedek parola özetlerini ve denetim izini taşır; iş verisi taşımaz.
+
+**Yedekten geri yükleme.** Denenmemiş yedek yedek sayılmaz: canlıdan önce pilot ortamda bir kez deneyin. Bu yordamı CI
+her çalıştırmada sınar (`tests/test_backup.py`): zincir, bütün tabloların satır sayısı, değiştirilemezlik kuralı, parola
+özetleri ve zincirin kaldığı yerden sürmesi.
 
 ```bash
+docker compose stop orchestrator
+docker compose exec -T -u postgres db dropdb orc
+docker compose exec -T -u postgres db createdb -O orc orc
+docker compose exec -T -u postgres db psql -c "REVOKE ALL ON DATABASE orc FROM PUBLIC"
+docker compose exec -T -u postgres db pg_restore -d orc --exit-on-error < orc-2026-12-07.dump
 docker compose run --rm --no-deps orchestrator audit verify
+docker compose run --rm --no-deps orchestrator check
+docker compose start orchestrator
 ```
+
+- `dropdb` geri alınamaz. Önce yedeğin okunabildiğini görün: `pg_restore --list orc-2026-12-07.dump | head`.
+- Kurumsal kurulumda (§3) aynı komutlar DBA tarafından, kümenin kendi araçlarıyla çalıştırılır. Nesnelerin sahibi
+  yedekteki gibi `orc` rolü olur; rolün önceden var olması gerekir.
+- `audit verify` "kırık" derse geri yükleme yarıda kalmış ya da yedek değiştirilmiştir. Orkestratörü açmayın; başka
+  bir yedekle yeniden deneyin ve güvenlik ekibine bildirin.
+- İmza anahtarı ayrı yedeklenir. Geri yüklemeden sonra `check`'teki parmak izi ajanlarınkiyle aynı olmalıdır.
+- Yedek alındıktan sonra uygulanan talepler veritabanında görünmez, ama ajanlar onları uygulamıştır. Geri yüklemeden
+  sonra sapma önerilerine bakın (**Öneriler**): ajanlar bir katalog turunda (öntanımlı 15 dk) farkı bildirir.
 
 **Ayarların değiştirilmesi (dört göz, ADR-0011).** Onay politikası, öneri eşikleri ve ajan belirteci süresi
 **Yönetim → Ayarlar (dört göz)** bölümünden değişir:
@@ -758,6 +778,7 @@ arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
 | E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 | Sözleşmede sütunun kaynağı "önceki sınıf korunuyor"; üretici daha düşük sınıf bildiriyor | Kişisel ya da kısıtlı sınıftan düşüş güvenlik onayı bekliyor ya da reddedildi (ADR-0022) | **Onay kutusu → Veri sınıfı düşürmeleri** (güvenlik onaylayıcısı); reddedildiyse beyanı üretici sahibiyle konuşun. Onaylanana kadar eski sınıf geçerlidir |
 | Veri sınıfını düşürünce "onaya gönderildi" çıkıyor, sınıf değişmiyor | Kişisel ya da kısıtlı sınıftan düşürme dört gözlüdür | Öneren dışında bir güvenlik onaylayıcısı karar verir; öneren geri çekebilir |
+| Yönetimde "Dört göz tıkalı" satırı; girişte "Dört göz N durumda tıkalı" uyarısı | Bazı talepleri bugünkü kişilerle kimse onaylayamaz: uygulamanın sahibi yok, tek sahip kendi talebini açıyor ve güvenlik onaylayıcısı yok, ya da tek güvenlik onaylayıcısı kendi talebini açıyor. Demo hesaplar sayılmaz | Satırdaki **Ne yapmalı** önerisini uygulayın (sahip ya da onaylayıcı atayın). `check` aynı satırları gösterir |
 | Sahibin verdiği sınıf kendiliğinden kalktı; sütunda "sahip kararı (…) kalktı: kaynak daha sıkı sınıf bildirdi" | Üretici sütunu, sahibin karar verdiği andakinden daha sıkı beyan etti ya da tahmin sıkılaştı (ADR-0023) | Bu bilinçli bir sıkılaştırmadır; denetim izinde "Sahip kararı kalktı" kaydı vardır. Yeniden düşürmek gerekiyorsa sahibe ve güvenlik onaylayıcısına gerekçeyle sorun; düşüş dört gözlüdür |
 
 ---

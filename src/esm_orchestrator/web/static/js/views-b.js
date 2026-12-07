@@ -618,12 +618,13 @@ export async function adminView(main) {
   const settingsBox = h('div', {}, loading());
   const keysBox = h('div', {}, loading());
   const notifyBox = h('div', {}, loading());
+  const readyBox = h('div', {}, loading());
   const uname = h('input', { type: 'text', required: true, pattern: '[a-z0-9][a-z0-9._-]{2,63}', placeholder: 'ad.soyad' });
   const dname = h('input', { type: 'text', required: true, maxlength: 120 });
   const email = h('input', { type: 'email', maxlength: 200, autocomplete: 'off', placeholder: 'ad.soyad@kurum.example' });
   const roles = h('fieldset', {}, h('legend', {}, 'Roller'), Object.entries(users.roles).map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: k }), l)));
   const ownsBox = h('fieldset', {}, h('legend', {}, 'Sahibi olduğu uygulamalar'), apps.items.map((a) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: a.key }), a.name)));
-  mount(main, h('h1', {}, 'Yönetim'),
+  mount(main, h('h1', {}, 'Yönetim'), readyBox,
     section('Kullanıcılar', table([{ label: 'Kullanıcı', render: (u) => h('span', {}, u.display_name, ' ', h('span', { class: 'small muted' }, u.username), u.is_demo ? ' ' : '', u.is_demo ? badge('warning', 'demo') : null) },
       { label: 'Roller', render: (u) => (u.roles || []).map((r) => users.roles[r] || r).join(', ') || '—' }, { label: 'Sahiplik', render: (u) => (u.owns || []).join(', ') || '—' },
       { label: 'Durum', render: (u) => (u.disabled ? badge('revoked', 'Kapalı') : u.must_change_password ? badge('pending', 'Parola değişecek') : badge('active')) },
@@ -656,6 +657,19 @@ export async function adminView(main) {
   settingsSection(settingsBox).catch((err) => mount(settingsBox, errorBox(err)));
   keysSection(keysBox).catch((err) => mount(keysBox, errorBox(err)));
   notifySection(notifyBox).catch((err) => mount(notifyBox, errorBox(err)));
+  readinessSection(readyBox).catch((err) => mount(readyBox, errorBox(err)));
+}
+
+// Canlıya hazırlık: dört gözün bugünkü kişilerle işleyip işlemediği ve hesap uyarıları. Demo hesaplar sayılmaz.
+async function readinessSection(box) {
+  const r = await api('GET', '/api/readiness');
+  const item = (kind, label, x) => h('li', {}, badge(kind, label), ' ', x.text,
+    x.demo_note ? h('div', { class: 'small muted' }, x.demo_note) : null,
+    h('div', { class: 'small' }, h('strong', {}, 'Ne yapmalı: '), x.fix));
+  mount(box, section('Canlıya hazırlık',
+    h('p', { class: 'small muted' }, 'Bugünkü kişiler ve onay politikasıyla her talebin onaylanabildiği denetlenir. Demo hesaplar sayılmaz; canlıda kapalıdır.'),
+    r.ok ? h('p', { class: 'notice ok', role: 'status' }, 'Dört göz bütün uygulamalarda işliyor; hesap uyarısı yok.')
+      : h('ul', { class: 'plain' }, r.four_eyes.map((x) => item('down', 'Dört göz tıkalı', x)), r.accounts.map((x) => item('warning', 'Uyarı', x)))));
 }
 
 // İmza anahtarı yenileme (ADR-0013): panel yalnız gösterir; anahtar sunucu ayarından değişir (KURULUM.md).

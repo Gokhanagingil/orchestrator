@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import ratelimit, sessions
-from ..services import agents, catalog, classes, dispatch, export, governance, identity, migration, requests, usage
+from ..services import agents, catalog, classes, dispatch, export, governance, identity, migration, readiness, requests, usage
 from ..services.errors import ServiceError, forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -125,6 +125,13 @@ def change_password(body: schemas.PasswordIn, request: Request, response: Respon
 def users(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     ctx.require("admin", "auditor")
     return {"items": identity.list_users(ctx.conn), "roles": identity.ROLE_LABELS}
+
+
+@router.get("/readiness")
+def readiness_report(request: Request, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """Canlıya hazırlık: dört gözün bugünkü kişilerle işletilebilirliği ve hesap uyarıları (yalnız okur)."""
+    ctx.require("admin", "security_approver", "auditor")
+    return readiness.report(ctx.conn, settings(request).allow_demo)
 
 
 @router.post("/users", status_code=201)

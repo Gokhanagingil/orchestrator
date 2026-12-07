@@ -399,5 +399,58 @@ def test_cli_demo_account_and_check(env, tmp_path, monkeypatch, capsys):
     me = c.get("/api/session").json()["user"]
     assert me["is_demo"] and me["roles"] == ["security_approver"] and me["owns"] == ["evren", "grc", "itsm"]
     assert cli.main(["check"]) == 0
-    assert "Demo hesabı etkin" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "Demo hesabı etkin" in printed
+    assert "! Dört göz: Evren CMDB: uygulamanın sahibi yok" in printed and "Bugün yalnız demo hesap aşıyor" in printed
     assert cli.main(["audit", "verify"]) == 0
+
+
+# --- canlıya hazırlık (Adım 18) ----------------------------------------------------------------------------------------
+
+def test_readiness_finds_four_eyes_bottlenecks_without_demo_accounts(env):
+    c = client(env)
+    login(c, "izleyici", VIEW_PW)
+    assert c.get("/api/readiness").status_code == 403
+    c = client(env)
+    body = c.post("/api/session", json={"username": "yonetici", "password": ADMIN_PW}).json()
+    assert any(w.startswith("Dört göz 2 durumda tıkalı") for w in body["warnings"])
+    r = c.get("/api/readiness").json()
+    eyes = [x["text"] for x in r["four_eyes"]]
+    assert eyes == [
+        "Evren CMDB: uygulamanın sahibi yok (demo hesaplar sayılmaz). Bu uygulamanın verisini okuyan talepleri "
+        "onaylayacak kimse yok.",
+        "GRC Platformu: tek sahibi yonetici. yonetici talep açınca ikinci göz güvenlik onaylayıcısından gelir, ama gerçek "
+        "güvenlik onaylayıcısı yok; bu talepler onaylanamaz."]
+    assert all(x["demo_only"] for x in r["four_eyes"])          # bugün demo.onayci aşıyor; canlıda kapalı
+    kinds = [x["kind"] for x in r["accounts"]]
+    assert kinds == ["security", "demo", "admin"] and "yalnız demo hesap (demo.onayci)" in r["accounts"][0]["text"]
+    assert not r["ok"]
+    # Gerçek güvenlik onaylayıcısı ve Evren sahibi tanımlanınca dört göz her yerde işler.
+    with psycopg.connect(env["url"], row_factory=dict_row) as conn:
+        identity.create_user(conn, "yonetici", username="guvenlik.uzmani", display_name="Güvenlik Uzmanı",
+                             roles=["security_approver"])
+        identity.create_user(conn, "yonetici", username="evren.sahibi", display_name="Evren Sahibi", owns=["evren"],
+                             password="Evren-Sahibi-Parola-2026!", must_change=False)
+    r = c.get("/api/readiness").json()
+    assert r["four_eyes"] == []
+    assert [x["kind"] for x in r["accounts"]] == ["demo", "password", "admin"]
+    assert "Güvenlik Uzmanı (guvenlik.uzmani, güvenlik onaylayıcısı) ilk parolasını değiştirmedi." == r["accounts"][1]["text"]
+    body = client(env).post("/api/session", json={"username": "yonetici", "password": ADMIN_PW}).json()
+    assert not any(w.startswith("Dört göz") for w in body["warnings"])
+
+
+def test_readiness_in_production_mode_ignores_demo_and_reports_policy(env):
+    with psycopg.connect(env["url"], row_factory=dict_row) as conn:
+        identity.create_user(conn, "yonetici", username="guvenlik.uzmani", display_name="Güvenlik Uzmanı",
+                             roles=["security_approver"], owns=["evren"], password="Guvenlik-Uzmani-Parola-2026!",
+                             must_change=False)
+        conn.execute("INSERT INTO orc.setting (key, value, updated_by) VALUES ('approval_policy', %s, 'yonetici') "
+                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                     (json.dumps({"distinct_approvers": True}),))
+        conn.commit()
+        from esm_orchestrator.services import readiness
+        r = readiness.report(conn, allow_demo=False)
+    assert [x["kind"] for x in r["accounts"]] == ["admin"]          # demo kapalıyken demo uyarısı yok
+    texts = [x["text"] for x in r["four_eyes"]]
+    assert any(t.startswith("Evren CMDB") and "ayrı kişiden" in t for t in texts)
+    assert not any(x["demo_only"] for x in r["four_eyes"])

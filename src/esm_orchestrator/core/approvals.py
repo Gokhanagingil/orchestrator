@@ -154,3 +154,62 @@ def to_fill(req: Requirement, approvals: list[tuple[str, str, str]], caps: list[
             return []
         return mine[:1]
     return mine
+
+
+# ------------------------------------------------------------------------------------------ dört gözün işletilebilirliği
+
+@dataclass(frozen=True)
+class Blocked:
+    """Hiçbir zaman onaylanamayacak bir talep durumu. ``missing`` boşsa engel "ayrı kişi" politikasıdır."""
+    producer: str
+    consumer: str
+    env: str
+    kind: str
+    personal: bool
+    requester: str
+    missing: tuple[str, ...]
+
+
+def _satisfiable(req: Requirement, candidates: dict[str, list[str]], exclude: str) -> bool:
+    """Gereksinim, ``exclude`` (talep eden) dışındaki kişilerin sıfatlarıyla karşılanabilir mi (``distinct``: ayrı kişi)."""
+    def assign(i: int, used: frozenset[str]) -> bool:
+        if i == len(req.needed):
+            return True
+        return any(assign(i + 1, used | {p} if req.distinct else used)
+                   for p in candidates[req.needed[i]] if p != exclude and not (req.distinct and p in used))
+    return assign(0, frozenset())
+
+
+def blocked(instances: dict[str, dict[str, bool]], people: list[Actor], policy: dict | None = None) -> list[Blocked]:
+    """Dört gözün tıkandığı durumlar: bugünkü kişiler ve politikayla hiç onaylanamayacak talepler.
+
+    ``instances``: uygulama → {ortam: üretim mi}. Talep aynı ortamdaki iki uygulama arasındadır (ADR-0006); talebi açabilen
+    herkes (yönetici, tüketici ya da üretici sahibi) için kurma ve kesme denenir. Kural ``requirement`` ve ``capacities``
+    ile aynıdır; böylece politika değişince denetim de değişir. Acil kesme (tek onay) normal kesmenin alt kümesidir.
+    Sıfatlar talep edene bağlı değildir (yalnız kendisi düşer ve sahipliği güvenliğe sıfat açar); bu yüzden her durumda
+    bir kez hesaplanır, talep eden denenirken yalnız dışarıda bırakılır (giriş uyarısında da hızlı kalsın diye).
+    """
+    out: list[Blocked] = []
+    for producer, envs in sorted(instances.items()):
+        for env, production in sorted(envs.items()):
+            for consumer in sorted(c for c, e in instances.items() if c != producer and env in e):
+                requesters = sorted((a for a in people if "admin" in a.roles or consumer in a.owns or producer in a.owns),
+                                    key=lambda a: a.username)
+                for kind, personal in (("create", False), ("create", True), ("revoke", False)):
+                    base = {}
+                    for owner_asks in (False, True):
+                        facts = RequestFacts(kind, "", producer, consumer, production, personal,
+                                             requester_owns_producer=owner_asks)
+                        req = requirement(facts, policy)
+                        cand: dict[str, list[str]] = {n: [] for n in req.needed}
+                        for a in people:
+                            for c in capacities(a, facts):
+                                if c in cand:
+                                    cand[c].append(a.username)
+                        base[owner_asks] = (req, cand)
+                    for me in requesters:
+                        req, cand = base[producer in me.owns]
+                        if not _satisfiable(req, cand, me.username):
+                            out.append(Blocked(producer, consumer, env, kind, personal, me.username,
+                                               tuple(n for n in req.needed if not any(p != me.username for p in cand[n]))))
+    return out

@@ -158,7 +158,7 @@ def cmd_check(_args: argparse.Namespace) -> int:
     from . import audit
     from .config import ConfigError, load_breached, load_channels, load_signing_keys
     from .core import signing
-    from .services import agents, identity
+    from .services import agents, readiness
     from .store import migrate
     problems = 0
 
@@ -241,8 +241,14 @@ def cmd_check(_args: argparse.Namespace) -> int:
                     print(f"✓ Denetim izi sağlam ({chain['count']} kayıt)")
                 else:
                     bad(f"Denetim izi kırık: {chain['broken_at']} numaralı kayıt (esm-orchestrator audit verify)")
-                for w in identity.warnings(conn, s.allow_demo):
-                    print(f"! {w}")
+                ready = readiness.report(conn, s.allow_demo)
+                for x in ready["accounts"]:
+                    print(f"! {x['text']} → {x['fix']}")
+                for x in ready["four_eyes"]:
+                    note = f" {x['demo_note']}" if x["demo_note"] else ""
+                    print(f"! Dört göz: {x['text']}{note} → {x['fix']}")
+                if not ready["four_eyes"]:
+                    print("✓ Dört göz bütün uygulamalarda işliyor (demo hesaplar sayılmadan)")
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
         return 2

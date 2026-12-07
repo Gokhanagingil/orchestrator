@@ -173,6 +173,11 @@ try {
   step('ajan sertifikası: kip ve hazırlık satırı, sertifika sütunu');
 
   await page.goto(`${BASE}/#/yonetim`);
+  const ready = page.locator('section', { has: page.getByRole('heading', { name: 'Canlıya hazırlık' }) });
+  await ready.getByText('Evren CMDB: uygulamanın sahibi yok (demo hesaplar sayılmaz).', { exact: false }).waitFor();
+  await ready.getByText('Bugün yalnız demo hesap aşıyor; canlıda demo hesaplar kapalıdır.').first().waitFor();
+  await ready.getByText('Ne yapmalı:').first().waitFor();
+  step('canlıya hazırlık: dört göz tıkanması, demo hesaplar sayılmadan');
   await page.getByRole('heading', { name: 'İmza anahtarı' }).waitFor();
   await page.getByRole('heading', { name: 'Bildirim kanalları' }).waitFor();
   await page.getByRole('heading', { name: 'Ajan istemci sertifikası (mTLS)' }).waitFor();

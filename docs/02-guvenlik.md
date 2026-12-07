@@ -202,3 +202,13 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Kararın kalkmasından sonra kaynağı geri düşürerek sınıfı indirmek | Kişisel/kısıtlıdan düşüş ADR-0022 mandalına takılır | aynı test |
 | Bilinmeyen sınıf değeri ("gizli") beyan ederek kuralları şaşırtmak | Katalog alımında yalnız dört sınıf kabul edilir; başka değer katalogu reddeder | `test_legacy_owner_decision_gets_basis_and_invalid_declaration_is_rejected` |
 | "Kaynağa dön" ile kısıtlıdan kişisele onaysız inmek | Kaynağa dönüş de bir sınıf değişikliğidir; düşüşse güvenlik onayı ister | `test_choosing_source_class_removes_owner_decision` |
+
+## Tehditler ve önlemler (canlıya hazırlık ve geri yükleme, ADR-0024)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Dört göz sessizce tıkanır (sahipsiz uygulama, tek sahip, tek güvenlik onaylayıcısı); takılan talep gölge süreç doğurur (onaysız elle bağlantı) | Onay kuralının kendisiyle bütün talep durumları denenir; tıkanma nedeniyle ve "ne yapmalı" ile Yönetim'de, `check`'te ve girişte görünür | `tests/test_readiness.py`, `test_readiness_finds_four_eyes_bottlenecks_without_demo_accounts` |
+| Demo hesap gerçek onaylayıcı sanılır; canlıya geçişte bütün üretim talepleri takılır | Demo hesaplar sayılmaz; yalnız demo hesabın aştığı tıkanma ayrıca işaretlenir | `test_readiness_in_production_mode_ignores_demo_and_reports_policy` |
+| Hazırlık raporu kişi ve rol listesini yetkisiz kişiye açar | `GET /api/readiness` yalnız yönetici, güvenlik onaylayıcısı ve denetçi; yalnız okur | aynı test (izleyici 403) |
+| Yedek geri yüklenemez ya da eksik yüklenir; denetim izi, değiştirilemezlik tetiği ya da sayaç bozulur | Yordam yazıldı (KURULUM §9) ve CI'da her çalıştırmada sınanıyor: zincir, bütün tablolar, tetik, sayaç, parola özetleri | `test_restore_keeps_chain_data_and_guards` |
+| Değiştirilmiş yedek geri yüklenir | Geri yüklemeden sonra `audit verify` zorunlu adım; değişen kaydı yakalar | `test_tampered_backup_is_caught_after_restore` |

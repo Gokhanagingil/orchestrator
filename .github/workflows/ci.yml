@@ -12,6 +12,7 @@ jobs:
       ORC_TEST_PG: postgresql://postgres:ci-only-not-a-secret@127.0.0.1:5432/postgres
       ORC_REQUIRE_BROWSER: "1"        # tarayıcı testi CI'da atlanmaz
       ORC_REQUIRE_NGINX: "1"          # gerçek TLS'li mTLS testi (tests/test_mtls.py) CI'da atlanmaz
+      ORC_TEST_PG_EXEC: docker exec -i pg   # yedek sınaması: pg_dump/pg_restore belgedeki gibi veritabanı konteynerinde
     steps:
       # Gerçek kurulumdaki gibi: TLS açık (FDW sslmode=require ile bağlanır) ve TCP'de scram-sha-256 (postgres_fdw süper
       # kullanıcı olmayan rolden parola ister). Servis konteyneri sunucu argümanı alamadığı için adımda başlatılır; imaj
