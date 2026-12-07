@@ -68,7 +68,7 @@ kasasını kullanan kurumsal kurulum (Docker ya da Docker'sız). Kurallar şunla
 
   Kurumsal kurulumda DBA bir kez rol açar, sır kasası iki dosya yazar.
 - Sınır: imaj imzası (cosign) ve SBOM yayımı yok; yol haritasında.
-- Sınır: imza anahtarı yenilemesi bütün ajanlara yeni açık anahtar dağıtmayı gerektirir. İki anahtarla kesintisiz geçiş
-  yol haritasındadır.
+- ~~Sınır: imza anahtarı yenilemesi bütün ajanlara yeni açık anahtar dağıtmayı gerektirir.~~ ADR-0013 ile giderildi
+  (iki anahtarla kesintisiz geçiş).
 - Sınır: compose'ta orkestratör ile veritabanı arasında TLS yoktur. İkisi aynı makinede, yalnız iç ağdadır;
   `check` bunu uyarı olarak gösterir.

@@ -234,6 +234,9 @@ def test_http_transport_bearer_and_error_mapping():
         t = HttpTransport(f"http://127.0.0.1:{srv.server_port}", "esmag_abc", timeout=5)
         assert t.request("POST", "/agent/v1/hello", {"version": "1"}) == {"ok": True}
         assert _Handler.seen == {"auth": "Bearer esmag_abc", "body": {"version": "1"}}
+        t.set_token("esmag_yenilenmis")                     # kendiliğinden yenilenen belirteç (ADR-0012)
+        t.request("POST", "/agent/v1/hello", {"version": "1"})
+        assert _Handler.seen["auth"] == "Bearer esmag_yenilenmis"
         with pytest.raises(TransportError) as exc:
             t.request("POST", "/agent/v1/catalog", {})
         assert exc.value.status == 401 and exc.value.message == "iptal"

@@ -147,9 +147,9 @@ def cmd_check(_args: argparse.Namespace) -> int:
     """Hazırlık denetimi (kurulumdan sonra ve her güncellemede): ayarlar, imza anahtarı, veritabanı, göçler, yönetici,
     denetim izi ve kurulum uyarıları. Çıkış kodu: 0 hazır, 1 eksik var, 2 açılamaz."""
     from . import audit
-    from .config import ConfigError, load_signing_key
+    from .config import ConfigError, load_signing_keys
     from .core import signing
-    from .services import identity
+    from .services import agents, identity
     from .store import migrate
     problems = 0
 
@@ -164,10 +164,15 @@ def cmd_check(_args: argparse.Namespace) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Ayarlar: {exc}")
         return 2
+    keys: tuple = (None, None, ())
     if s.signing_key_file:
         try:
-            key = load_signing_key(s.signing_key_file, s.development)
-            print(f"✓ Plan imza anahtarı (parmak izi {signing.key_fingerprint(key)}; ajan ayarındakiyle aynı olmalı)")
+            keys = load_signing_keys(s)
+            print(f"✓ Plan imza anahtarı (parmak izi {signing.key_fingerprint(keys[0])}; ajan ayarındakiyle aynı olmalı)")
+            if keys[1] is not None:
+                print(f"  Sıradaki anahtar duyuruluyor: {signing.key_fingerprint(keys[1])}")
+            if keys[2]:
+                print(f"  Emekli anahtarlar: {', '.join(keys[2])}")
         except ConfigError as exc:
             bad(f"İmza anahtarı: {exc}")
     elif s.development:
@@ -192,6 +197,17 @@ def cmd_check(_args: argparse.Namespace) -> int:
                 admins = conn.execute("SELECT count(*) AS n FROM orc.user_role WHERE role = 'admin'").fetchone()["n"]
                 if not admins:
                     bad("Platform yöneticisi yok (esm-orchestrator user create … --role admin)")
+                if keys[1] is not None or keys[2]:
+                    r = agents.key_rollout(conn, signing.key_fingerprint(keys[0]),
+                                           signing.key_fingerprint(keys[1]) if keys[1] is not None else None, keys[2])
+                    done = r["active"] - r["waiting"]
+                    if r["stage"] == "announcing":
+                        print(f"{'✓' if r['ready'] else '!'} Anahtar yenileme: {done}/{r['active']} bağlı ajan sıradaki "
+                              "anahtarı aldı" + (" — anahtar değiştirilebilir (KURULUM.md §9, 3. adım)"
+                                                 if r["ready"] else ""))
+                    else:
+                        print(f"{'✓' if r['ready'] else '!'} Anahtar yenileme: {done}/{r['active']} bağlı ajan emekli "
+                              "anahtarı bıraktı")
                 chain = audit.verify(conn)
                 if chain["ok"]:
                     print(f"✓ Denetim izi sağlam ({chain['count']} kayıt)")

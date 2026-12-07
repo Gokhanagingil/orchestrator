@@ -1,7 +1,9 @@
-"""Ajanın yerel durumu (SQLite, 0600): uygulanan iş numaraları (tekrar koruması) ve yenilemede bekletilen parola.
+"""Ajanın yerel durumu (SQLite, 0600): uygulanan iş numaraları (tekrar koruması), yenilemede bekletilen parola ve
+kendiliğinden yenilenmiş orkestratör belirteci.
 
 Bekletilen parola, kimlik yenilemenin "hazırlık" ile "tamamlama" aşamaları arasında yalnız bu dosyada durur (aynı
-sunucudaki veritabanı da parolayı kullanıcı eşlemesinde tutar); tamamlamada silinir.
+sunucudaki veritabanı da parolayı kullanıcı eşlemesinde tutar); tamamlamada silinir. Yenilenen belirteç de burada durur
+(ADR-0012): ayar dizini systemd altında salt okunurdur; durum dizini ajanındır ve belirteç dosyasıyla aynı korumadadır.
 """
 from __future__ import annotations
 
@@ -26,6 +28,8 @@ class State:
                         "ok INTEGER NOT NULL, result TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS staged (key TEXT PRIMARY KEY, password TEXT NOT NULL, "
                         "at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, "
+                        "at TEXT DEFAULT CURRENT_TIMESTAMP)")
 
     def applied(self, job_id: str) -> dict[str, Any] | None:
         row = self.db.execute("SELECT ok, result FROM applied WHERE job_id = ?", (job_id,)).fetchone()
@@ -44,6 +48,16 @@ class State:
 
     def drop_staged(self, key: str) -> None:
         self.db.execute("DELETE FROM staged WHERE key = ?", (key,))
+
+    def get(self, key: str) -> Any:
+        row = self.db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def put(self, key: str, value: Any) -> None:
+        self.db.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+
+    def delete(self, key: str) -> None:
+        self.db.execute("DELETE FROM kv WHERE key = ?", (key,))
 
     def close(self) -> None:
         self.db.close()

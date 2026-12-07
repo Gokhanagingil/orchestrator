@@ -169,6 +169,8 @@ okuyabiliyorsa) orkestratör üretim kipinde açılmaz.
 | `ORC_PUBLIC_URL` | — | Kullanıcıların ve ajanların açtığı `https://` adresi |
 | `ORC_DATABASE_URL_FILE` | — | Bağlantı adresi dosyası |
 | `ORC_SIGNING_KEY_FILE` | — | Plan imza anahtarı; yoksa planlar imzalanmaz, ajanlar uygulamaz |
+| `ORC_SIGNING_KEY_NEXT_FILE` | — | Yalnız anahtar yenilerken: ajanlara duyurulan sıradaki anahtar (§9) |
+| `ORC_SIGNING_KEYS_RETIRED` | — | Emekli anahtarların parmak izleri, virgülle (§9); ajanlar bunlara bir daha güvenmez |
 | `ORC_SESSION_IDLE_MINUTES` | 30 | Boşta oturum süresi (5–480) |
 | `ORC_SESSION_MAX_HOURS` | 12 | En uzun oturum (1–24) |
 | `ORC_LOCKOUT_THRESHOLD` / `ORC_LOCKOUT_MINUTES` | 5 / 15 | Art arda hatalı giriş kilidi |
@@ -345,6 +347,16 @@ docker run -d --name esm-agent-grc-test --restart unless-stopped --read-only --c
 Bu durumda ayarda `state_dir: /var/lib/esm/agent` yazılır (imajdaki 0700 dizin, birim ilk bağlandığında sahipliğini
 alır). Sır dosyalarının sahibi 10001 olmalıdır.
 
+**Durum dizini kalıcıdır, silinmez.** Ajan burada şunları tutar:
+
+- uygulanan işler (tekrar koruması),
+- yenilenen belirteç: belirteç ömrünün son üçte birinde ajan onu kendisi yeniler (ADR-0012),
+- güvendiği imza anahtarları (ADR-0013).
+
+Belirteç yenilendikten sonra `token` dosyasındaki ilk belirteç artık geçersizdir. Durum dizini kaybolursa panelden
+**Ajanı yeniden kaydet** yapılır ve yeni belirteç `token` dosyasına yazılır. Ajan dosyadaki belirtecin değiştiğini görür
+ve durumdaki eski belirteci kendisi atar.
+
 ---
 
 ## 7. Ağ ve güvenlik duvarı
@@ -407,7 +419,7 @@ güncellenir. Ajan ile orkestratör aynı sürümde tutulmalıdır (işlem sözl
 | Ne | Nasıl | Not |
 | --- | --- | --- |
 | Orkestratör veritabanı | `docker compose exec -T -u postgres db pg_dump -Fc orc > orc-$(date +%F).dump` | Denetim izi, talepler, katalog; iş verisi yok |
-| İmza anahtarı | `esm-keys` birimi ya da `ORC_SIGNING_KEY_FILE` | Kaybolursa yeni anahtar üretilir ve **bütün ajanlara** yeni açık anahtar dağıtılır |
+| İmza anahtarı | `esm-keys` birimi ya da `ORC_SIGNING_KEY_FILE` | Kaybolursa kesintisiz yenileme yapılamaz: yeni anahtar üretilir ve **bütün ajanlara** yeni açık anahtar elle dağıtılır |
 | Sırlar (compose) | `esm-secrets` birimi | Kaybolursa veritabanı parolası `ALTER ROLE` ile yenilenir |
 
 Yedek dosyaları da sır gibi saklanır (`umask 077`). Geri yüklemeden sonra denetim zinciri doğrulanır:
@@ -416,16 +428,72 @@ Yedek dosyaları da sır gibi saklanır (`umask 077`). Geri yüklemeden sonra de
 docker compose run --rm --no-deps orchestrator audit verify
 ```
 
-**İmza anahtarının yenilenmesi** şu sırayla yapılır:
+**Ayarların değiştirilmesi (dört göz, ADR-0011).** Onay politikası, öneri eşikleri ve ajan belirteci süresi
+**Yönetim → Ayarlar (dört göz)** bölümünden değişir:
 
-1. `keygen --force`,
-2. yeni `.pub` dosyası bütün ajanlara dağıtılır,
-3. ajanlar yeniden başlatılır.
+1. Platform yöneticisi yeni değeri ve gerekçeyi yazıp önerir.
+2. Başka bir yönetici ya da güvenlik onaylayıcısı **Onay kutusu**ndan karar verir.
 
-Yenileme sırasında verilen işlerin imzası 15 dakika içinde geçersiz olur ve yeniden denenir. İki anahtarla kesintisiz
-geçiş yol haritasındadır.
+Gevşetmeyi (bir onayı kaldırma, eşiği büyütme, belirteç süresini uzatma) yalnız güvenlik onaylayıcısı onaylar. Öneri
+beklerken ayar başka yoldan değişirse öneri "eskidi" olur ve uygulanmaz. Ortamların karışmaması ve talep edenin
+onaylayamaması ayar değildir; değiştirilemez.
 
-**Ajan belirteci** sızdıysa panelden **Ajanı yeniden kaydet** yapılır: eski belirteç o anda geçersiz olur.
+**Ajan belirteci** süreli (öntanımlı 90 gün) ve ajan çalıştıkça kendiliğinden yenilenir; kimsenin bir şey yapması
+gerekmez. **Ajanlar** ekranı kalan günü gösterir:
+
+- Ömrün son altıda birinde hâlâ yenilenmediyse uyarı ve "Ajan belirteci" önerisi çıkar. Ajan çalışmıyor, eski sürüm ya
+  da durum dizinine yazamıyor olabilir: `esm-agent check` ve ajan günlüğüne bakın.
+- Süre dolarsa ajan bağlanamaz: panelden **Ajanı yeniden kaydet** yapılır.
+
+Belirteç sızdıysa da yeniden kayıt yapılır: eski belirteç o anda geçersiz olur.
+
+**İmza anahtarının yenilenmesi (kesintisiz, ADR-0013).** Ajan sunucularında hiçbir şey yapılmaz. Ajanlar sıradaki
+anahtarı orkestratörün mevcut anahtarla imzaladığı güven bildiriminden öğrenir. İlerleyiş **Yönetim → İmza anahtarı**
+bölümünde ve `check` çıktısında görünür. Compose kurulumunda:
+
+1. **Sıradaki anahtarı üret ve duyur.**
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint esm-orchestrator prepare keygen --out /var/lib/esm/keys/signing-2027.key
+   ```
+
+   `.env` dosyasına `ORC_SIGNING_KEY_NEXT=signing-2027.key` yazın, sonra:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+2. **Bekle.** Bağlı bütün ajanlar sıradaki anahtarı alana kadar bekleyin (ajan başına birkaç saniye). `check` "N/N bağlı
+   ajan sıradaki anahtarı aldı" der; panelde durum "Hazır" olur. Güvendiği anahtarları bildirmeyen eski sürüm ajan hazır
+   sayılmaz: önce onu güncelleyin.
+
+   ```bash
+   docker compose run --rm --no-deps orchestrator check
+   ```
+
+3. **Anahtarı değiştir.** `.env` dosyasında:
+   - `ORC_SIGNING_KEY=signing-2027.key` yazın,
+   - `ORC_SIGNING_KEY_NEXT` satırını silin,
+   - `ORC_SIGNING_KEYS_RETIRED=<eski anahtarın parmak izi>` yazın (parmak izi `check` çıktısında ve panelde).
+
+   Sonra `docker compose up -d --wait`. Yeni işler yeni anahtarla imzalanır; ajanlar bir sonraki bağlantıda eski
+   anahtarı bırakır ve ona bir daha güvenmez.
+4. **Temizle.** Panelde "Eski anahtar emekliye ayrılıyor: Hazır" görününce eski anahtar dosyalarını silin.
+   `ORC_SIGNING_KEYS_RETIRED` satırı `.env`'de kalır. `prepare` yalnız öntanımlı adla (`signing.key`) ve
+   `ORC_SIGNING_KEY` o ad iken anahtar üretir; silinen eski anahtar yeniden üretilmez.
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint rm prepare /var/lib/esm/keys/signing.key /var/lib/esm/keys/signing.pub
+   ```
+
+Kurumsal kurulumda aynı adımlar `ORC_SIGNING_KEY_FILE`, `ORC_SIGNING_KEY_NEXT_FILE` ve `ORC_SIGNING_KEYS_RETIRED`
+değişkenleriyle yapılır. Anahtar dosyasını sır kasası yazar (0600, sahibi `esm`), sonra servis yeniden başlatılır.
+Tutarsız birleşimde (sıradaki anahtar mevcutla aynı, emekli listesinde kullanımdaki anahtar) sunucu açılmaz.
+
+**Anahtar sızdıysa (acil yenileme).** Bekleme aşamasını atlayın: yeni anahtarı hemen `ORC_SIGNING_KEY` yapın ve eskisini
+`ORC_SIGNING_KEYS_RETIRED`'e yazın. Sıradaki anahtarı henüz almamış ajanlar yeni işleri reddeder ("imza doğrulanamadı").
+Bu ajanların sunucusunda `orchestrator.pub` yeni açık anahtarla değiştirilip ajan yeniden başlatılır. Ajanın yerel
+değişmezleri, sızan anahtarla imzalanmış bir işin bile yapabileceklerini sınırlar (ADR-0002).
 
 **İzleme.** `GET /api/health` (veritabanı dahil) yük dengeleyici ve izleme sistemi içindir. Panelde **Genel bakış**
 sorunlu bağlantıları ve kritik önerileri, **Ajanlar** ekranı son görülme zamanını gösterir. Günlüklerde parola, belirteç
@@ -441,7 +509,12 @@ ve bağlantı adresi yoktur.
 | `Üretim kipinde ORC_PUBLIC_URL https:// ile başlamalı` | Adres `http://` | Ters vekil kurun, adresi `https://` yapın |
 | `check`: "İmza anahtarı yok" | `ORC_SIGNING_KEY_FILE` verilmemiş | `esm-orchestrator keygen --out …` ve değişkeni ayarlayın |
 | Ajan: `orchestrator.url https:// ile başlamalı` | Ajan ayarında `http://` | Yalnız `127.0.0.1` ya da `localhost` için `http` kabul edilir |
-| Ajan: "imza doğrulanamadı" | Ajandaki `orchestrator.pub` başka anahtara ait | Paneldeki açık anahtarı ve parmak izini yeniden alın |
+| Ajan: "imza doğrulanamadı" | Ajandaki `orchestrator.pub` başka anahtara ait ya da ajan anahtar yenilemesini kaçırdı | Paneldeki açık anahtarı ve parmak izini yeniden alın (§9, acil yenileme) |
+| Ajan: "Ajan belirtecinin süresi doldu" | Ajan belirteci zamanında yenileyemedi (uzun süre kapalı kaldı, durum dizini silindi) | Panelden **Ajanı yeniden kaydet**; yeni belirteci `token` dosyasına yazın |
+| Ajan: "Ajan belirteci geçersiz ya da iptal edilmiş" yenilemeden hemen sonra | Durum dizini silinmiş ya da yazılamıyor, ajan eski belirteci kullanıyor | Durum dizininin izinlerini düzeltin; gerekirse yeniden kayıt |
+| `check`: "Anahtar yenileme: 2/3 bağlı ajan…" ilerlemiyor | Bir ajan kapalı ya da eski sürüm | Panelde **Yönetim → İmza anahtarı** hangi ajan olduğunu gösterir; ajanı açın ya da güncelleyin |
+| Sunucu açılmıyor: "Emekli listesinde kullanımdaki anahtar var" | Yenilemenin 3. adımında `ORC_SIGNING_KEY` değişmeden emekli listesi yazıldı | Önce `ORC_SIGNING_KEY`'i yeni anahtara çevirin |
+| Ayar önerisi "Eskidi" | Öneri beklerken ayar başka bir öneriyle değişti | Güncel değere göre yeniden önerin |
 | FDW: `permission denied for schema share_v1` | Evren'in açtığı rol okuyucu grubunun yetkisini almıyor | E-F8 (Evren) |
 | FDW: `password is required` | Kullanıcı eşlemesinde parola yok ya da süper kullanıcı olmayan rol için sertifikalı eşleme | Kimlik yenileme talebi; sertifikalı eşleme süper kullanıcı ister (ADR-0003) |
 | Bağlantı "sağlıksız", sapma: "sütun yetkisi yok" | Üreticide yetki elle değiştirilmiş | Öneri ekranındaki eylemle ya da kimlik yenileme ve değişiklik talebiyle onarın |

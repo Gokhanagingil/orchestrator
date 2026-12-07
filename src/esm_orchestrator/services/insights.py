@@ -18,7 +18,7 @@ from ..core import catalog as core_catalog
 from ..core import names
 from ..core import plan as plan_mod
 from ..core.approvals import Actor
-from . import catalog
+from . import catalog, governance
 from .errors import forbidden, invalid, not_found
 from .requests import spec_to_sub
 
@@ -28,9 +28,9 @@ KIND_LABELS = {
     "drift": "Sapma", "credential_age": "Parola yaşı", "health": "Bağlantı sağlığı", "agent_offline": "Ajan",
     "no_agent": "Ajan yok", "tls": "TLS", "failed_request": "Başarısız talep", "waiting_agent": "Ajan bekleniyor",
     "orphan": "Sahipsiz bağlantı", "classification_review": "Veri sınıfı", "demo_account": "Demo hesabı",
-    "unused_contract": "Kullanılmayan sözleşme",
+    "unused_contract": "Kullanılmayan sözleşme", "agent_token": "Ajan belirteci",
 }
-DEFAULTS = {"credential_max_age_days": 180, "agent_offline_minutes": 20, "unused_contract_days": 30}
+DEFAULTS = governance.SPECS["insights"].defaults        # eşikler panelden dört gözle değişir (ADR-0011)
 
 
 @dataclass
@@ -51,8 +51,7 @@ class Finding:
 
 
 def settings(conn: Any) -> dict[str, Any]:
-    row = conn.execute("SELECT value FROM orc.setting WHERE key = 'insights'").fetchone()
-    return {**DEFAULTS, **(row["value"] if row else {})}
+    return governance.current(conn, "insights")
 
 
 def _latest_snapshots(conn: Any, ids: tuple[int, ...] | None = None) -> dict[int, dict[str, Any]]:
@@ -223,6 +222,7 @@ def _rules_platform(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[str, A
             out.append(Finding("agent_offline", "critical", f"{label}: ajan süper kullanıcıyla bağlanıyor",
                                "Ajan rolü gereğinden yetkili (ADR-0002). `esm-agent bootstrap-sql` çıktısındaki rolü "
                                "kullanın.", f"agentsuper:{inst['id']}", inst["app"]))
+    out += _rules_agent_tokens(conn, nm, en, now)
     for r in conn.execute("SELECT r.id, r.status, r.spec->>'consumer' AS consumer, r.error FROM orc.change_request r "
                           "WHERE r.status IN ('failed', 'approved') ORDER BY r.id").fetchall():
         if r["status"] == "failed":
@@ -258,6 +258,30 @@ def _rules_platform(conn: Any, cfg: dict[str, Any], snaps: dict[int, dict[str, A
         out.append(Finding("demo_account", "warning" if production else "info", "Demo onaylayıcı hesabı etkin",
                            f"{', '.join(demos)} dört göz kuralında onaylayıcı. Canlıya geçmeden gerçek güvenlik "
                            "onaylayıcısı tanımlayıp demo hesabını kapatın.", f"demo:{','.join(demos)}"))
+    return out
+
+
+def _rules_agent_tokens(conn: Any, nm: dict[str, str], en: dict[str, str], now: datetime) -> list[Finding]:
+    """Ajan belirtecini ömrünün son üçte birinde kendisi yeniler (ADR-0012). Son altıda birine girildiyse yenileme olmamış
+    demektir: ajan çalışmıyor, eski sürüm ya da durum dizinine yazamıyor. Süre dolarsa ajan bağlanamaz."""
+    out: list[Finding] = []
+    for a in conn.execute("SELECT a.id, a.token_issued_at, a.token_expires_at, i.app, i.env FROM orc.agent a "
+                          "JOIN orc.app_instance i ON i.id = a.instance_id WHERE a.status <> 'revoked'").fetchall():
+        label = f"{nm.get(a['app'], a['app'])} · {en.get(a['env'], a['env'])}"
+        issued, expires = a["token_issued_at"], a["token_expires_at"]
+        key = f"{a['id']}:{expires.isoformat()}"
+        if now >= expires:
+            out.append(Finding("agent_token", "critical", f"{label}: ajan belirtecinin süresi doldu",
+                               "Ajan orkestratöre bağlanamıyor; onaylanan talepler uygulanmaz, sağlık ölçümü durdu. "
+                               "Bağlantılar çalışmaya devam eder. Uygulama sayfasından ajanı yeniden kaydedip yeni "
+                               "belirteci ajan sunucusuna yazın.", f"tokendead:{key}", a["app"]))
+        elif now >= expires - (expires - issued) / 6:
+            days = (expires - now) // timedelta(days=1)
+            out.append(Finding("agent_token", "warning",
+                               f"{label}: ajan belirteci {f'{days} gün' if days else 'bir günden az'} sonra bitiyor",
+                               "Ajan belirtecini ömrünün son üçte birinde kendisi yeniler; bu ajan yenilemedi. Ajan "
+                               "çalışmıyor, eski sürüm ya da durum dizinine yazamıyor olabilir: `esm-agent check` çıktısına "
+                               "ve ajan günlüğüne bakın. Süre dolarsa yeniden kayıt gerekir.", f"tokenold:{key}", a["app"]))
     return out
 
 

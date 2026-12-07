@@ -90,6 +90,7 @@ const BADGES = {
   ok: ['Sağlıklı', 'ok'], down: ['Çalışmıyor', 'bad'], degraded: ['Sorunlu', 'warn'], unknown: ['Bilinmiyor', 'mute'],
   published: ['Yayında', 'ok'], retired: ['Kaldırıldı', 'mute'], deprecated: ['Eskiyor', 'warn'],
   critical: ['Kritik', 'bad'], warning: ['Uyarı', 'warn'], info: ['Bilgi', 'info'],
+  applied: ['Uygulandı', 'ok'], withdrawn: ['Geri çekildi', 'mute'], stale: ['Eskidi', 'mute'],
   public: ['Genel', 'mute'], internal: ['İç', 'info'], personal: ['Kişisel veri', 'warn'], restricted: ['Kısıtlı', 'bad'],
   succeeded: ['Başarılı', 'ok'], waiting: ['Sırada', 'mute'], ready: ['Hazır', 'info'], claimed: ['Ajanda', 'info'],
   blocker: ['Engel', 'bad'], todo: ['Yapılacak', 'warn'],

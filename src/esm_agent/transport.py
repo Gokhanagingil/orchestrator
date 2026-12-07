@@ -20,6 +20,8 @@ class TransportError(RuntimeError):
 class Transport(Protocol):
     def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]: ...
 
+    def set_token(self, token: str) -> None: ...
+
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -39,6 +41,10 @@ class HttpTransport:
         for handler in (urllib.request.HTTPSHandler(context=self.context) if self.context else urllib.request.HTTPHandler(),
                         urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
             self._opener.add_handler(handler)
+
+    def set_token(self, token: str) -> None:
+        """Kendiliğinden yenilenen belirteç (ADR-0012); sonraki istekler onu taşır."""
+        self._token = token
 
     def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         data = json.dumps(body).encode("utf-8") if body is not None else None

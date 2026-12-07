@@ -77,15 +77,23 @@ def _free_port() -> int:
 
 
 def _has_playwright() -> bool:
+    """Playwright, test betiğinin dizininden çözülür (tests/ui/node_modules; yoksa NODE_PATH)."""
     if not shutil.which("node"):
         return False
-    probe = subprocess.run(["node", "-e", "require('playwright')"], capture_output=True, timeout=30, check=False)
+    probe = subprocess.run(["node", "-e", "require('playwright')"], cwd=SMOKE.parent, capture_output=True, timeout=30,
+                           check=False)
     return probe.returncode == 0
 
 
+# CI'da ORC_REQUIRE_BROWSER=1: Playwright kurulamadıysa test sessizce atlanmaz, başarısız olur.
+REQUIRE_BROWSER = os.environ.get("ORC_REQUIRE_BROWSER") == "1"
+
+
 @requires_pg
-@pytest.mark.skipif(not _has_playwright(), reason="Node ya da Playwright yok (tarayıcı testi atlandı)")
+@pytest.mark.skipif(not REQUIRE_BROWSER and not _has_playwright(),
+                    reason="Node ya da Playwright yok (tarayıcı testi atlandı; cd tests/ui && npm ci)")
 def test_browser_smoke(orc_db, tmp_path):
+    assert _has_playwright(), "ORC_REQUIRE_BROWSER=1 ama Playwright yok: cd tests/ui && npm ci && npx playwright install"
     import psycopg
     import uvicorn
     from psycopg.rows import dict_row

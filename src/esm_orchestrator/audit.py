@@ -28,6 +28,10 @@ ACTION_LABELS = {
     "agent_registered": "Ajan kaydedildi", "agent_revoked": "Ajan iptal edildi", "agent_connected": "Ajan bağlandı",
     "request_applying": "Uygulama başladı", "request_done": "Talep tamamlandı", "request_failed": "Talep durdu",
     "request_retried": "Yeniden denendi",
+    "setting_change_proposed": "Ayar değişikliği önerildi", "setting_change_applied": "Ayar değişti",
+    "setting_change_rejected": "Ayar değişikliği reddedildi", "setting_change_withdrawn": "Ayar önerisi geri çekildi",
+    "setting_change_stale": "Ayar önerisi eskidi",
+    "agent_token_requested": "Ajan yeni belirteç istedi", "agent_token_rotated": "Ajan belirteci yenilendi",
 }
 
 

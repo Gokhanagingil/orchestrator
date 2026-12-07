@@ -33,6 +33,9 @@ def agent_auth(request: Request, conn: Any = Depends(get_conn)) -> AgentCtx:
     agent = agents.authenticate(conn, token)
     if agent is None:
         raise ServiceError(401, "agent_unauthenticated", "Ajan belirteci geçersiz ya da iptal edilmiş.")
+    if agents.expired(agent):
+        raise ServiceError(401, "agent_token_expired",
+                           "Ajan belirtecinin süresi doldu (ajan zamanında yenileyemedi). Panelden ajanı yeniden kaydedin.")
     return AgentCtx(conn, agent)
 
 
@@ -80,7 +83,24 @@ def hello(body: HelloIn, request: Request, ctx: AgentCtx = Depends(agent_auth)) 
     key = request.app.state.signing_key
     return {"agent_id": str(ctx.agent["id"]), "app": ctx.agent["app"], "env": ctx.agent["env"],
             "adapter": ctx.agent["adapter"], "started_requests": started,
-            "key_fingerprint": signing.key_fingerprint(key) if key is not None else None}
+            "key_fingerprint": signing.key_fingerprint(key) if key is not None else None,
+            "token": agents.token_status(ctx.agent), "trust": _trust(request, ctx)}
+
+
+def _trust(request: Request, ctx: AgentCtx) -> dict[str, Any] | None:
+    """Güven bildirimi (ADR-0013): mevcut anahtarla imzalı; hangi anahtarlara güvenileceği ve hangilerinin emekli olduğu."""
+    key, nxt = request.app.state.signing_key, request.app.state.signing_next
+    if key is None:
+        return None
+    return signing.trust_statement(key, agent_id=str(ctx.agent["id"]), app=ctx.agent["app"], env=ctx.agent["env"],
+                                   keys=[key] + ([nxt] if nxt is not None else []),
+                                   retired=list(request.app.state.signing_retired))
+
+
+@router.post("/token/rotate")
+def rotate_token(ctx: AgentCtx = Depends(agent_auth)) -> dict[str, Any]:
+    """Ajan belirtecini kendisi yeniler (ADR-0012). Yeni belirteç ajan onu ilk kullandığında geçerli olur."""
+    return agents.issue_next_token(ctx.conn, ctx.agent)
 
 
 @router.get("/jobs")

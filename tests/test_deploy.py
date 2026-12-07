@@ -43,6 +43,14 @@ def test_compose_services_are_hardened_and_secretless():
     assert doc["networks"]["backend"]["internal"] is True
     assert "ports" not in doc["services"]["db"]
     assert doc["services"]["db"]["networks"] == ["backend"]
+    # İmza anahtarı yenileme .env ile yapılır (ADR-0013); prepare yalnız öntanımlı adla ve yoksa anahtar üretir, böylece
+    # yanlış yazılmış bir ad sessizce yeni anahtar üretmez.
+    env = doc["x-orc-env"]
+    assert env["ORC_SIGNING_KEY_FILE"] == "/var/lib/esm/keys/${ORC_SIGNING_KEY:-signing.key}"
+    assert {"ORC_SIGNING_KEY_NEXT_FILE", "ORC_SIGNING_KEYS_RETIRED"} <= set(env)
+    prepare = " ".join(doc["services"]["prepare"]["entrypoint"])
+    assert 'if [ "$$ORC_SIGNING_KEY_FILE" = /var/lib/esm/keys/signing.key ]; then esm-orchestrator keygen --if-missing' \
+        in prepare
 
 
 def test_db_init_creates_non_superuser_without_secret_in_argv():

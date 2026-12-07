@@ -112,6 +112,16 @@ class CancelIn(Strict):
     reason: str = Field(default="", max_length=500)
 
 
+class SettingChangeIn(Strict):
+    value: dict[str, bool | int]
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class SettingDecisionIn(Strict):
+    verdict: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=500)
+
+
 class SuggestionDecisionIn(Strict):
     verdict: Literal["accepted", "dismissed"]
     note: str = Field(default="", max_length=1000)

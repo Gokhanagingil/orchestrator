@@ -13,6 +13,7 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Panel hesapları ve oturumlar | `orc.user_account`, `orc.web_session` | Onay yetkisi; parola scrypt, oturum yalnız özetle |
 | Denetim izi | `orc.audit_event` | Kim neyi onayladı; zincirli, yalnız eklenir |
 | Orkestratör veritabanı adresi | `ORC_DATABASE_URL_FILE` (0600) | Sır; ortam değişkeni ve depo dışında |
+| Ajan belirteci | Ajan sunucusunda belirteç dosyası; yenilenmişi ajan durum dosyasında (0600); orkestratörde yalnız özet | Ele geçerse ajan adına iş çekilir ve sonuç yazılır; süreli ve kendiliğinden yenilenir (ADR-0012) |
 
 ## Tehditler ve önlemler (panel API'si)
 
@@ -79,9 +80,29 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 
 - Kurumsal kimlik sağlayıcısı (OIDC) ve çok etkenli doğrulama henüz yok; yerel hesaplar.
 - Giriş hız sınırı süreç içi; birden çok örnekte paylaşımlı sınır gerekir.
-- Onay politikasının panelden değiştirilmesi (dört gözlü) henüz yok; politika veritabanı ayarıyla değişir.
 - Veri sınıfını düşürmek (kişisel → iç) üretici sahibinin tek kararıdır; denetim izinde "sınıf düşürüldü" diye işaretlenir.
   Güvenlik onayına bağlanması önerilir.
-- Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS ile ajan kimliği yol haritasında.
-- İmaj imzası (cosign) ve SBOM yayımı yok. İmza anahtarı yenilemesi kesintisiz değil (bütün ajanlara yeni açık anahtar).
+- Ajan kimliği taşıyıcı belirteçtir: süreli ve kendiliğinden yenilenir (ADR-0012); mTLS seçeneği yol haritasında.
+  Belirteci çalan saldırgan, ajan yenilemeden önce yenileme isterse gerçek ajanı dışarıda bırakabilir; bu durum 401,
+  "ajan görünmüyor" önerisi ve denetim izindeki yenileme kayıtlarıyla görünür, yeniden kayıtla kapanır.
+- İmza anahtarı sızarsa güven bildirimi de imzalanabilir; acil yenileme (KURULUM.md §9) eski anahtarı hemen emekliye
+  ayırır, sıradaki anahtarı almamış ajanlara açık anahtar elle dağıtılır (ADR-0013).
+- İmaj imzası (cosign) ve SBOM yayımı yok.
 - Sızmış parola denetimi (ASVS 2.1.7) yok; OIDC ile yerel hesaplar acil durum hesabına inecek.
+
+## Tehditler ve önlemler (ayar yönetişimi ve anahtar yaşam döngüsü, ADR-0011–0013)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Tek yöneticinin denetimi sessizce zayıflatması (onayı kaldırma, eşiği büyütme, belirteç süresini uzatma) | Ayar önerilir, başka biri karar verir; gevşetmeyi yalnız güvenlik onaylayıcısı onaylar; öneren karar veremez (veritabanı kısıtı da); her adım denetim izinde | `test_tightening_needs_a_second_person_and_is_applied`, `test_relaxing_needs_security_approver`, `test_database_enforces_four_eyes` |
+| Eski bilgiyle onay (onaylayan başka bir değeri gördü) | Önerinin eski değeri saklanır; ayar bu arada değiştiyse öneri "eskidi", uygulanmaz; ayar başına tek açık öneri | `test_thresholds_validation_stale_and_withdraw` |
+| Çalınan ajan belirtecinin uzun süre kullanılması | Belirteç süreli (öntanımlı 90 gün); ajan son üçte birde yeniler; yeni belirteç ilk kullanımda asıl olur, eskisi o anda ölür; süresi dolan reddedilir ve yenileyemez | `test_agent_renews_in_last_third_and_old_token_dies`, `test_expired_token_is_rejected_and_flagged` |
+| Yenilemenin yarıda kalıp ajanı kilitlemesi | Ajan yeni belirteci önce kalıcı yazar; terfiye kadar eski belirteç geçerli; yeni istek kullanılmamış öncekini geçersiz kılar | `test_interrupted_renewal_keeps_old_token_and_last_request_wins` |
+| Saldırganın çaldığı belirteçle yenileme yapıp gerçek ajanı dışarıda bırakması | Gerçek ajan 401 alır; ajan "görünmüyor" ve "belirteç" önerileri, denetim izinde yenileme isteği ve terfi kayıtları; panelden yeniden kayıt saldırganın belirtecini iptal eder | `test_revoked_token_wrong_identity_and_forged_job`, denetim izi kayıtları `test_agent_renews_in_last_third_and_old_token_dies` |
+| Belirtecin denetim izine ya da günlüğe düşmesi | Denetim izinde yalnız bitiş zamanı ve sayı; ajan günlüğü belirteci yazmaz | `test_agent_renews_in_last_third_and_old_token_dies` (denetim izinde belirteç aranır) |
+| Sahte güven bildirimiyle ajana anahtar yüklenmesi | Bildirim yalnız zaten güvenilen anahtarla doğrulanırsa uygulanır; ajan/uygulama/ortama bağlı, 10 dk; parmak izi anahtarla tutarlı olmalı; en çok 4 anahtar | `test_hostile_or_stale_statements_change_nothing`, `test_trust_statement_content_is_checked` |
+| Emekli (sızmış olabilecek) anahtarla iş imzalanması | Emeklilik ajanda kalıcı, ayardaki sabit anahtar için de geçerli; emekli anahtarla imzalı iş ve bildirim reddedilir | `test_agent_learns_next_key_then_retires_old_one`, `test_rotation_end_to_end_through_the_api` |
+| Bildirimle ajanın bütün anahtarlarını düşürüp hizmet dışı bırakma | İmzalayan kendini emekliye ayıramaz; güvenilen küme boşalacaksa bildirim uygulanmaz | `test_empty_trust_set_is_refused` |
+| Bildirimin iş yerine (ya da tersi) kullanılması | İş zarfı `job_id` ve `ops` ister, `kind: trust` reddedilir; bildirim `kind: trust` ister | `test_statement_is_not_a_job_and_job_is_not_a_statement` |
+| Eski sürüm ajan varken anahtarın değiştirilip ajanın kopması | Ajan güvendiği anahtarları her merhabada bildirir; bildirmeyen ajan "hazır" sayılmaz; panel ve `check` bekleyen ajanı gösterir | `test_rotation_end_to_end_through_the_api` |
+| Yanlış anahtar ayarıyla açılış | Sıradaki anahtar mevcutla aynıysa ya da emekli listesinde kullanımdaki anahtar varsa sunucu açılmaz; parmak izi biçimi denetlenir | `test_server_key_settings_must_be_consistent` |

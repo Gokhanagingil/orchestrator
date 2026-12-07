@@ -14,3 +14,6 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0008](0008-ajan-protokolu.md) | Ajan protokolü: çekme modeli, çekişte imzalanan iş, yerel değişmezler, tek işlem, tekrar koruması |
 | [0009](0009-oneri-sapma-etki-katilim.md) | Öneri motoru (kural tabanlı, parmak izli, kendisi değiştirmez), taze görüntüyle sapma, sağlık yoklaması, etki ve katılım analizi |
 | [0010](0010-kurulum-paketi.md) | Kurulum paketi: özetle sabit ve hash'li tek imaj, sırları üreten compose servisi, süper kullanıcı olmayan veritabanı rolü, sertleştirilmiş birimler |
+| [0011](0011-ayarlarin-dort-gozle-degismesi.md) | Platform ayarları (onay politikası, öneri eşikleri, belirteç süresi) dört gözle değişir; gevşetmeyi yalnız güvenlik onaylayıcısı onaylar; eskiyen öneri uygulanmaz |
+| [0012](0012-ajan-belirteci-suresi.md) | Ajan belirteci süreli; ajan ömrünün son üçte birinde kendisi yeniler, yeni belirteç ilk kullanımda asıl olur |
+| [0013](0013-imza-anahtari-yenileme.md) | İmza anahtarı kesintisiz yenilenir: mevcut anahtarla imzalı güven bildirimi, sıradaki anahtar, kalıcı emeklilik |

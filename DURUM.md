@@ -1,7 +1,7 @@
 # Durum
 
-Son güncelleme: 2026-12-06 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
-arayüz, öneri ve katılım analizi, kurulum paketi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve
+Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
+arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve
 öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
@@ -140,26 +140,52 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     ajan, ağ, ilk bağlantılar, işletim, sorun giderme) ve `docs/YOL_HARITASI.md` (nerede duruyoruz, canlıya giden yol,
     yapılacaklar, "Ben olsam"). Tehdit modeline dağıtım ve tedarik zinciri bölümü eklendi.
   - Testler: 193 (tohum 4, kurulum paketi 15, ajan HTTP katmanı 1).
+- **Adım 10 (06–07.12.2026): canlıdan önceki yönetişim ve anahtar yaşam döngüsü.**
+  - Tarayıcı testi CI'da: Node 22 + Playwright 1.63.0 `tests/ui/package-lock.json` bütünlük özetiyle kilitli;
+    `npm ci --ignore-scripts`; CI'da `ORC_REQUIRE_BROWSER=1` (tarayıcı yoksa test atlanmaz, düşer); güvenlik işinde
+    `npm audit`.
+  - Ayarlar dört gözle (ADR-0011): onay politikası, öneri eşikleri ve ajan belirteci süresi.
+    - Yönetici önerir; başka bir yönetici ya da güvenlik onaylayıcısı karar verir.
+    - Gevşetmeyi yalnız güvenlik onaylayıcısı onaylar.
+    - Öneren karar veremez; bu, veritabanı kısıtıyla da korunur.
+    - Ayar arada değiştiyse öneri "eskidi" olur, uygulanmaz.
+    - Yönetim ekranında form, onay kutusunda "Ayar değişiklikleri".
+  - Ajan belirteci süreli (öntanımlı 90 gün) ve kendiliğinden yenilenir (ADR-0012).
+    - Ajan son üçte birde yeni belirteç ister ve önce durum dosyasına yazar; yeni belirteç ilk kullanımda asıl olur,
+      eskisi o anda ölür.
+    - Yarıda kalan yenileme ajanı kilitlemez.
+    - Süresi dolan belirteç reddedilir.
+    - Ajanlar ekranında kalan gün; "Ajan belirteci" önerisi (uyarı / kritik).
+  - İmza anahtarı kesintisiz yenilenir (ADR-0013).
+    - Mevcut anahtarla imzalı güven bildirimi sıradaki anahtarı duyurur.
+    - Ajanlar alır ve bildirir; anahtar değişir, eskisi kalıcı olarak emekliye ayrılır.
+    - Ajan sunucusunda iş yok.
+    - Yönetim → İmza anahtarı ve `check` ilerleyişi gösterir.
+    - Compose'ta yalnız `.env` ile yapılır; gerçek Docker'da duyuru → değişim → temizlik ve tutarsız ayarda açılmama
+      denendi.
+  - Testler: 212 (ayar yönetişimi 4, belirteç 7, anahtar yenileme 8; tarayıcı testinde ajan kaydı, ayar önerisi →
+    başka kişinin onayı ve imza anahtarı bölümü). Güvenlik taramaları temiz (bandit, pip-audit, npm audit, gitleaks).
 
 ## Bilinen eksikler
 
-- Ajan belirteci süresiz (iptal edilene kadar); belirteç yenileme ve mTLS yol haritasında.
+- Ajan kimliği taşıyıcı belirteçtir (süreli, kendiliğinden yenilenir); mTLS yol haritasında.
 - Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk); anlık bildirim (e-posta/sohbet) yok.
-- Onay politikası ve öneri eşikleri panelden yalnız görülür; değişiklik veritabanı ayarıyla.
-- Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar.
+- Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar. Sağlayıcı seçimi proje sahibinin kararı (Entra ID mi?).
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
-- Tarayıcı testi CI'da atlanıyor (Node + Playwright kilitli kurulmadı); yerelde yeşil.
-- İmaj imzası ve SBOM yok; imza anahtarı yenilemesi kesintisiz değil; sızmış parola denetimi yok.
+- Tarayıcı testinin CI'daki ilk koşusu bu adımın gönderiminde görülecek (yerelde yeşil; CI'da bağımlılıklar
+  `playwright install --with-deps` ile işletim sistemi paketlerini de kurar).
+- İmaj imzası ve SBOM yok; sızmış parola denetimi yok.
+- Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
 
 ## Sıradaki adımlar (sırayla; ayrıntı YOL_HARITASI.md)
 
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
-3. Orkestratör: OIDC ve çok etkenli doğrulama, anlık bildirim, politika ve eşiklerin panelden dört gözle değiştirilmesi,
-   ajan belirteci yenileme, kesintisiz imza anahtarı yenileme, tarayıcı testinin CI'a alınması.
+3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), anlık bildirim, sızmış parola denetimi,
+   imaj imzası ve SBOM.
 
 ## Proje sahibinden beklenenler
 
@@ -169,3 +195,5 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   GitHub'da Branches sayfasından silinmeli.
 - Dört göz için şimdilik demo onaylayıcı kullanılıyor (proje sahibinin kararı, 06.12.2026); canlıya geçmeden gerçek
   güvenlik onaylayıcısı tanımlanmalı.
+- Kurumsal kimlik sağlayıcısı kararı (OIDC; Evren'in sözleşmesi Entra ID kimliklerini taşıdığı için büyük olasılıkla
+  Entra ID). Karar gelene kadar OIDC'ye başlanmıyor.

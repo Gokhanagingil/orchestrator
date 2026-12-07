@@ -14,7 +14,10 @@ sahibine yazılır.
 | Katalog, sözleşme, sütun düzeyinde abonelik, plan, SQL üretimi | Tamam | Birim + PostgreSQL 16 testleri | — |
 | Dört göz, kimlik, oturum, denetim izi | Tamam (yerel hesaplar) | API testleri; zincir doğrulama | OIDC, çok etkenli doğrulama |
 | Ajan ve gerçek `postgres_fdw` (kurulum, değişiklik, kimlik yenileme, kesme) | Tamam (sentetik üç veritabanı) | Uçtan uca testler | **Gerçek Evren ve GRC ile denenmedi** |
-| Arayüz (Türkçe, klavye, mobil) | Tamam | Statik denetim + gerçek tarayıcı testi | Politika ve eşik düzenleme ekranı; tarayıcı testi CI'da yok |
+| Arayüz (Türkçe, klavye, mobil) | Tamam | Statik denetim + gerçek tarayıcı testi (CI'da, kilitli Playwright) | — |
+| Ayar yönetişimi: politika, eşikler, belirteç süresi (ADR-0011) | Tamam | API, veritabanı kısıtı ve tarayıcı testleri | — |
+| Ajan belirteci süresi ve kendiliğinden yenileme (ADR-0012) | Tamam | API + ajan testleri | mTLS seçeneği |
+| İmza anahtarının kesintisiz yenilenmesi (ADR-0013) | Tamam | Birim + API üzerinden uçtan uca; compose'ta denendi | — |
 | Öneri, sapma, sağlık, etki, katılım analizi | Tamam | API ve uçtan uca testler | Anlık bildirim |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası, SBOM |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
@@ -44,7 +47,9 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 - Bütün bağlantılarda `sslmode=verify-full`.
 - Yedek alındı ve geri yükleme denendi (`audit verify`).
 - İmza anahtarı yedeği kasada.
-- Ajan belirteçleri yalnız 0600 dosyalarda.
+- Ajan belirteçleri yalnız 0600 dosyalarda; ajan durum dizinleri kalıcı ve yedekli (yenilenen belirteç ve güvenilen
+  imza anahtarları orada).
+- İmza anahtarı yenilemesi bir kez denendi (KURULUM.md §9).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
 
 ## 3. Yapılacaklar (orkestratör)
@@ -57,18 +62,17 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 2. **Anlık bildirim** (e-posta, Teams). Kapsam: onay bekleyen talep, kritik öneri, sağlık düşüşü, başarısız iş. Bugün
    öneriler 15 dakikada bir tazeleniyor ve kullanıcı panele bakmak zorunda. *Orkestratörün işi*; kanal kurumun
    altyapısında.
-3. **Onay politikasının ve öneri eşiklerinin panelden, dört gözle değiştirilmesi.** Bugün ekran yalnız gösteriyor;
-   değişiklik veritabanı ayarıyla yapılıyor. Politikanın gevşetilmesi de dört gözlü olmalı (CLAUDE.md kural 6).
-4. **Ajan belirtecinin süresi ve yenilenmesi.** Örneğin 90 günlük belirteç, ajanın kendiliğinden yenilemesi, panelde
-   yaş uyarısı. İsteğe bağlı mTLS ile ajan kimliği.
-5. **İmza anahtarının kesintisiz yenilenmesi.** Ajan iki açık anahtar kabul eder, orkestratör yenisiyle imzalar, eskisi
-   süre sonunda düşer.
-6. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
+3. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
    tanımı).
-7. **Tarayıcı testinin CI'da çalışması.** Node ve Playwright, `package-lock.json` bütünlük özetiyle kilitli olmalı; bugün
-   test yalnız yerelde koşuyor, CI'da atlanıyor.
-8. **Sızmış parola denetimi** (ASVS 2.1.7): çevrimdışı liste, k-anonimlik. OIDC gelince yalnız acil durum hesapları için
+4. **Sızmış parola denetimi** (ASVS 2.1.7): çevrimdışı liste, k-anonimlik. OIDC gelince yalnız acil durum hesapları için
    gerekir.
+
+Bitti (Adım 10, 06–07.12.2026):
+
+- politika ve eşiklerin panelden dört gözle değişmesi (ADR-0011),
+- ajan belirtecinin süresi ve kendiliğinden yenilenmesi (ADR-0012),
+- imza anahtarının kesintisiz yenilenmesi (ADR-0013),
+- tarayıcı testinin CI'da çalışması.
 
 ### Sonra
 
@@ -76,14 +80,16 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
    ITSM'in değişiklik danışma kurulundan da gelebilir. *Onay sürecinin sahibi ITSM; orkestratör kaydı açar ve sonucu
    okur.*
 2. **Paylaşımlı giriş sınırı.** Birden çok orkestratör örneği için sayaç PostgreSQL'de tutulur.
-3. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
-4. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
+3. **Ajan kimliği için mTLS seçeneği** (ADR-0012). Kurum PKI'si varsa taşıyıcı belirtecin yanında istemci sertifikası.
+   *Orkestratörün işi*; sertifika dağıtımı kurumun altyapısında.
+4. **Veri sınıfı kaynağında** (E-F6). Sınıfı düşürmek (kişisel → iç) güvenlik onayına bağlanır.
+5. **Sözleşme sürüm geçiş yardımcısı** (`share_v1` → `share_v2`): etkilenen bağlantılar, toplu değişiklik talebi, eski
    sürümün kapanış tarihi.
-5. **Denetim dışa aktarımı** (CSV/PDF): onaylar, bağlantı geçmişi, kişisel veri erişimleri (KVKK envanteri için).
-6. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
-7. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
+6. **Denetim dışa aktarımı** (CSV/PDF): onaylar, bağlantı geçmişi, kişisel veri erişimleri (KVKK envanteri için).
+7. **Tedarik zinciri:** imaj imzası (cosign), SBOM (CycloneDX; pip-audit üretebiliyor), sürüm notları.
+8. **Bakım:** test istemcisinin `httpx2`'ye geçişi (Starlette kullanımdan kaldırma uyarısı; yalnız geliştirme
    bağımlılığı).
-8. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
+9. **Kullanım ölçümü:** yabancı tablo gerçekten okunuyor mu (tüketici ajanından sayaç; iş verisi değil). Kullanılmayan
    bağlantıya "kes" önerisi. Araştırma gerekiyor: yabancı tablolar `pg_stat_user_tables`'ta sayılmaz.
 
 ### İleride
@@ -121,6 +127,11 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
    `audit verify` ile zincir doğrulanır.
 10. **ITSM'in değişiklik süreciyle birleştirmeyi (I-F2) ikinci faza koyardım,** ilk faza değil. Önce bağlantı mekanizması
     gerçek ortamda kanıtlanmalı; onay kanalını değiştirmek ondan sonra kolaydır.
+11. **İmza anahtarını canlıdan önce bir kez yenilerdim** (KURULUM.md §9). Yedek gibi, denenmemiş yenileme de acil
+    durumda işe yaramaz. Pilot ortamda on dakikalık bir iştir ve bütün ajanların güncel olduğunu da gösterir.
+12. **Ajan belirteci süresini 90 günde bırakırdım.** Yenileme kendiliğinden olduğu için kısaltmanın işletim maliyeti
+    düşüktür, ama 30 günün altı uzun bakım pencerelerinde ajanı gereksiz yere kilitler. Süreyi uzatmak gevşetmedir ve
+    güvenlik onayı ister.
 
 ## 5. Bilinen sınırlar
 

@@ -75,6 +75,9 @@ class ClientTransport:
     def __init__(self, app, token: str, tamper=None) -> None:
         self.c, self.token, self.tamper = TestClient(app, base_url=BASE), token, tamper
 
+    def set_token(self, token: str) -> None:
+        self.token = token
+
     def request(self, method, path, body=None):
         r = self.c.request(method, path, json=body, headers={"Authorization": f"Bearer {self.token}"})
         if r.status_code >= 400:

@@ -14,3 +14,4 @@ secrets/
 .dev/
 verification/
 deploy/.env
+node_modules/

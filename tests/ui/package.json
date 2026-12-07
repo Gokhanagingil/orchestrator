@@ -1,0 +1,11 @@
+{
+  "name": "esm-orchestrator-ui-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tarayıcı testi (Playwright). Yalnız geliştirme ve CI; ürüne girmez. Kurulum: npm ci (package-lock bütünlük özetleriyle).",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

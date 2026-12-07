@@ -23,6 +23,8 @@ class Settings:
     session_max_hours: int = 12
     allow_demo: bool = False
     signing_key_file: str | None = None
+    signing_key_next_file: str | None = None    # anahtar yenileme: ajanlara duyurulan sıradaki anahtar (ADR-0013)
+    signing_keys_retired: tuple[str, ...] = ()  # ajanların artık güvenmeyeceği eski anahtarların parmak izleri
     max_body_bytes: int = 1_000_000
     login_attempts_per_ip: int = 20            # pencere başına
     login_window_seconds: int = 300
@@ -82,6 +84,38 @@ def load_signing_key(path: str, development: bool) -> Any:
         raise ConfigError(f"{path} geçerli bir Ed25519 gizli anahtarı değil.") from exc
 
 
+def load_signing_keys(settings: Settings) -> tuple[Any, Any, tuple[str, ...]]:
+    """(mevcut, sıradaki, emekli parmak izleri). Tutarsız birleşimde sunucu açılmaz: sıradaki anahtar mevcut olmadan
+    verilemez ve ondan farklı olmalı; emekli listesinde mevcut ya da sıradaki anahtar bulunamaz."""
+    from .core import signing
+    if not settings.signing_key_file:
+        if settings.signing_key_next_file or settings.signing_keys_retired:
+            raise ConfigError("ORC_SIGNING_KEY_NEXT_FILE ve ORC_SIGNING_KEYS_RETIRED, ORC_SIGNING_KEY_FILE olmadan verilemez.")
+        return None, None, ()
+    current = load_signing_key(settings.signing_key_file, settings.development)
+    nxt = load_signing_key(settings.signing_key_next_file, settings.development) if settings.signing_key_next_file else None
+    active = {signing.key_fingerprint(current)}
+    if nxt is not None:
+        if signing.key_fingerprint(nxt) in active:
+            raise ConfigError("Sıradaki imza anahtarı mevcut anahtarla aynı.")
+        active.add(signing.key_fingerprint(nxt))
+    clash = active & set(settings.signing_keys_retired)
+    if clash:
+        raise ConfigError(f"Emekli listesinde kullanımdaki anahtar var: {', '.join(sorted(clash))}")
+    return current, nxt, settings.signing_keys_retired
+
+
+def _fingerprints(env: Mapping[str, str], name: str) -> tuple[str, ...]:
+    from .core import signing
+    items = tuple(sorted({x.strip().lower() for x in (env.get(name) or "").split(",") if x.strip()}))
+    bad = [x for x in items if not signing.FINGERPRINT_RE.match(x)]
+    if bad:
+        raise ConfigError(f"{name}: parmak izi biçimi abcd:ef01:2345:6789 olmalı ({', '.join(bad)})")
+    if len(items) > signing.MAX_RETIRED_KEYS:
+        raise ConfigError(f"{name}: en çok {signing.MAX_RETIRED_KEYS} parmak izi")
+    return items
+
+
 def _flag(env: Mapping[str, str], name: str, default: bool) -> bool:
     raw = env.get(name)
     if raw is None or raw == "":
@@ -123,6 +157,8 @@ def from_env(env: Mapping[str, str] | None = None) -> Settings:
         session_max_hours=_int(env, "ORC_SESSION_MAX_HOURS", 12, 1, 24),
         allow_demo=_flag(env, "ORC_ALLOW_DEMO", development),
         signing_key_file=env.get("ORC_SIGNING_KEY_FILE") or None,
+        signing_key_next_file=env.get("ORC_SIGNING_KEY_NEXT_FILE") or None,
+        signing_keys_retired=_fingerprints(env, "ORC_SIGNING_KEYS_RETIRED"),
         lockout_threshold=_int(env, "ORC_LOCKOUT_THRESHOLD", 5, 3, 20),
         lockout_minutes=_int(env, "ORC_LOCKOUT_MINUTES", 15, 1, 1440),
     )

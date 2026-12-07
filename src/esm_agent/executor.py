@@ -10,15 +10,16 @@ from typing import Any
 from esm_orchestrator.core import ops as ops_mod
 from esm_orchestrator.core import scram, signing, sqlgen
 
-from . import evren, invariants, localdb
+from . import evren, invariants, keys, localdb
 from .config import AgentConfig
 from .errors import AgentError, classify
 from .state import State
 
 
-def verify(cfg: AgentConfig, envelope: dict[str, Any]) -> dict[str, Any]:
+def verify(cfg: AgentConfig, envelope: dict[str, Any], state: State | None = None) -> dict[str, Any]:
+    """İmza güvenilen anahtarlardan biriyle (ayardaki + güven bildirimiyle öğrenilen − emekli; ADR-0013)."""
     try:
-        payload = signing.verify(cfg.public_key, envelope, agent_id=cfg.agent_id)
+        payload, _signer = signing.verify_any(keys.trusted(cfg, state), envelope, agent_id=cfg.agent_id)
     except signing.SignatureError as exc:
         raise AgentError("signature", str(exc)) from exc
     invariants.check_envelope(cfg, payload)
@@ -28,7 +29,7 @@ def verify(cfg: AgentConfig, envelope: dict[str, Any]) -> dict[str, Any]:
 def run_job(cfg: AgentConfig, connect: Callable[[], Any], state: State, envelope: dict[str, Any]
             ) -> tuple[str, dict[str, Any]]:
     """Dönüş: (iş numarası, sonuç). Aynı iş ikinci kez gelirse saklı sonuç döner, yeniden uygulanmaz."""
-    payload = verify(cfg, envelope)
+    payload = verify(cfg, envelope, state)
     job_id = payload["job_id"]
     previous = state.applied(job_id)
     if previous is not None:      # aynı iş yeniden geldi (sonuç bildirilememişti): uygulanmaz, ilk sonuç yinelenir

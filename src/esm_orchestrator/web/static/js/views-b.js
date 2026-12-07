@@ -272,8 +272,84 @@ export async function requestsView(main, route) {
 
 export async function inboxView(main) {
   const data = await api('GET', '/api/inbox');
+  const reload = () => inboxView(main);
   mount(main, h('h1', {}, 'Onay kutusu'), h('p', { class: 'lead' }, 'Sahip olduğunuz uygulamalar ya da güvenlik onaylayıcısı sıfatınızla kararınızı bekleyen talepler.'),
-    data.items.length ? table(REQ_COLS, data.items, (r) => { location.hash = `#/talep/${r.id}`; }) : h('div', { class: 'notice ok' }, 'Kararınızı bekleyen talep yok.'));
+    data.items.length ? table(REQ_COLS, data.items, (r) => { location.hash = `#/talep/${r.id}`; }) : h('div', { class: 'notice ok' }, 'Kararınızı bekleyen talep yok.'),
+    data.settings.length ? h('div', {}, h('h2', {}, 'Ayar değişiklikleri'), data.settings.map((ch) => settingChange(ch, reload))) : null);
+}
+
+// ------------------------------------------------------------------------------------------------ ayarlar (dört göz)
+
+function settingValue(v, unit) { return typeof v === 'boolean' ? (v ? 'açık' : 'kapalı') : `${v}${unit ? ` ${unit}` : ''}`; }
+
+function settingChange(ch, reload) {
+  const decide = async (verdict) => {
+    const note = await confirmDialog({ title: verdict === 'approve' ? 'Ayar değişikliğini onayla' : 'Ayar değişikliğini reddet',
+      body: verdict === 'approve' ? 'Onayınızla ayar hemen değişir; karar denetim izine düşer.' : 'Öneren gerekçenizi görür.',
+      confirm: verdict === 'approve' ? 'Onayla' : 'Reddet', danger: verdict !== 'approve',
+      input: { label: verdict === 'approve' ? 'Not (isteğe bağlı)' : 'Ret gerekçesi', required: verdict !== 'approve', min: 5, minMessage: 'Ret gerekçesi yazın.' } });
+    if (note === null) return;
+    try {
+      const d = await api('POST', `/api/settings/changes/${ch.id}/decision`, { verdict, note });
+      toast(d.status === 'applied' ? 'Ayar değişti.' : d.status === 'stale' ? 'Uygulanmadı: ayar öneriden sonra değişmiş; yeniden önerilmeli.' : 'Öneri reddedildi.', d.status === 'stale');
+      reload();
+    } catch (err) { toast(err.message, true); }
+  };
+  const withdraw = async () => {
+    if (!(await confirmDialog({ title: 'Öneriyi geri çek', body: 'Öneri karar beklemekten çıkar; ayar değişmez.', confirm: 'Geri çek' }))) return;
+    try { await api('POST', `/api/settings/changes/${ch.id}/withdraw`); toast('Öneri geri çekildi.'); reload(); } catch (err) { toast(err.message, true); }
+  };
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row' }, h('strong', {}, ch.label), badge(ch.status, ch.status_label), ch.relaxes ? badge('warning', 'Gevşetme') : null,
+      h('span', { class: 'small muted' }, `${ch.proposed_by} · ${fmtDate(ch.proposed_at)}`)),
+    h('ul', { class: 'plain' }, ch.changes.map((c) => h('li', {}, `${c.label}: ${settingValue(c.old, c.unit)} → ${settingValue(c.new, c.unit)}`))),
+    kv([['Gerekçe', ch.reason], ch.status === 'pending' ? ['Kim onaylar', ch.needs] : ['Karar', `${ch.decided_by || '—'} · ${fmtDate(ch.decided_at)}${ch.decision_note ? ` · ${ch.decision_note}` : ''}`]]),
+    ch.can_decide || ch.can_withdraw ? h('div', { class: 'row' },
+      ch.can_decide ? h('button', { type: 'button', class: 'primary', onclick: () => decide('approve') }, 'Onayla') : null,
+      ch.can_decide ? h('button', { type: 'button', class: 'danger', onclick: () => decide('reject') }, 'Reddet') : null,
+      ch.can_withdraw ? h('button', { type: 'button', onclick: withdraw }, 'Geri çek') : null) : null);
+}
+
+function settingForm(item, pending, canPropose, reload) {
+  const inputs = {};
+  const controls = item.fields.map((f) => {
+    if (f.kind === 'flag') {
+      inputs[f.name] = h('input', { type: 'checkbox', checked: item.value[f.name] });
+      return h('label', { class: 'check' }, inputs[f.name], f.label);
+    }
+    inputs[f.name] = h('input', { type: 'number', min: f.min, max: f.max, step: 1, required: true, value: String(item.value[f.name]) });
+    return field(`${f.label} (${f.unit})`, inputs[f.name], `${f.min}–${f.max}; öntanımlı ${item.defaults[f.name]}`);
+  });
+  const reason = h('textarea', { required: true, minlength: 10, maxlength: 500 });
+  const open = pending.find((c) => c.key === item.key);
+  if (!canPropose || open) {
+    Object.values(inputs).forEach((i) => { i.disabled = true; });
+  }
+  return section(item.label, h('p', { class: 'small muted' }, item.help),
+    h('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      const value = Object.fromEntries(item.fields.map((f) => [f.name, f.kind === 'flag' ? inputs[f.name].checked : Number(inputs[f.name].value)]));
+      try {
+        const ch = await api('POST', `/api/settings/${item.key}/changes`, { value, reason: reason.value.trim() });
+        toast(ch.relaxes ? 'Öneri kaydedildi; gevşetme olduğu için güvenlik onaylayıcısı onaylayacak.' : 'Öneri kaydedildi; başka bir yönetici ya da güvenlik onaylayıcısı onaylayacak.');
+        reload();
+      } catch (err) { toast(err.message, true); }
+    } }, controls,
+    open ? h('div', { class: 'notice warn', role: 'status' }, 'Bu ayar için onay bekleyen bir öneri var; sonuçlanınca yeni öneri yapılabilir.')
+      : canPropose ? h('div', {}, field('Gerekçe', reason, 'Neden değişiyor, kimin isteği? (10–500 karakter) Ayar, başka biri onaylayınca değişir.'),
+        h('button', { type: 'submit', class: 'primary' }, 'Değişikliği öner')) : null));
+}
+
+async function settingsSection(container) {
+  const data = await api('GET', '/api/settings');
+  const reload = () => settingsSection(container);
+  const pending = data.changes.filter((c) => c.status === 'pending');
+  mount(container, h('h2', {}, 'Ayarlar (dört göz)'),
+    h('p', { class: 'small muted' }, 'Ayar doğrudan değişmez: yönetici önerir, başka biri onaylar. Gevşetmeyi yalnız güvenlik onaylayıcısı onaylar.'),
+    pending.map((ch) => settingChange(ch, reload)),
+    data.settings.map((item) => settingForm(item, pending, data.can_propose, reload)),
+    data.changes.some((c) => c.status !== 'pending') ? h('details', { class: 'panel' }, h('summary', {}, 'Geçmiş öneriler'),
+      data.changes.filter((c) => c.status !== 'pending').map((ch) => settingChange(ch, reload))) : null);
 }
 
 export async function requestDetail(main, route) {
@@ -335,8 +411,10 @@ export async function auditView(main, route) {
 }
 
 export async function adminView(main) {
-  const [users, apps, pol] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/apps'), api('GET', '/api/policy')]);
+  const [users, apps] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/apps')]);
   const out = h('div');
+  const settingsBox = h('div', {}, loading());
+  const keysBox = h('div', {}, loading());
   const uname = h('input', { type: 'text', required: true, pattern: '[a-z0-9][a-z0-9._-]{2,63}', placeholder: 'ad.soyad' });
   const dname = h('input', { type: 'text', required: true, maxlength: 120 });
   const roles = h('fieldset', {}, h('legend', {}, 'Roller'), Object.entries(users.roles).map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: k }), l)));
@@ -363,8 +441,31 @@ export async function adminView(main) {
         main.querySelector('h1').after(oneTime(r.username, r.one_time_password));
       } catch (err) { toast(err.message, true); }
     } }, field('Kullanıcı adı', uname), field('Görünen ad', dname), roles, ownsBox, h('button', { class: 'primary', type: 'submit' }, 'Ekle'))),
-    section('Onay politikası', h('ul', { class: 'plain' }, Object.entries(pol.labels).map(([k, l]) => h('li', {}, pol.policy[k] ? '✓ ' : '○ ', l))),
-      h('p', { class: 'small muted' }, 'Ortamların karışmaması ve talep edenin onaylayamaması kapatılamaz kurallardır.')));
+    settingsBox, keysBox);
+  settingsSection(settingsBox).catch((err) => mount(settingsBox, errorBox(err)));
+  keysSection(keysBox).catch((err) => mount(keysBox, errorBox(err)));
+}
+
+// İmza anahtarı yenileme (ADR-0013): panel yalnız gösterir; anahtar sunucu ayarından değişir (KURULUM.md).
+const KEY_STAGE = {
+  steady: ['Yenileme yok', 'Anahtarı yenilemek için sıradaki anahtarı üretip ORC_SIGNING_KEY_NEXT_FILE ile verin; ajanlar onu kendiliğinden alır.'],
+  announcing: ['Sıradaki anahtar duyuruluyor', 'Bağlı bütün ajanlar sıradaki anahtarı alınca anahtar değiştirilir: ORC_SIGNING_KEY_FILE yeni anahtar olur, eskisinin parmak izi ORC_SIGNING_KEYS_RETIRED\'e yazılır.'],
+  retiring: ['Eski anahtar emekliye ayrılıyor', 'Ajanlar eski anahtarı bir sonraki bağlantıda bırakır. Hepsi bıraktığında eski anahtar dosyası güvenle silinebilir.'],
+};
+
+async function keysSection(box) {
+  const k = await api('GET', '/api/signing-keys');
+  if (!k.configured) { mount(box, section('İmza anahtarı', h('p', { class: 'notice warn' }, 'İmza anahtarı tanımlı değil (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar uygulamaz.'))); return; }
+  const [title, help] = KEY_STAGE[k.stage];
+  const mark = (ok) => (ok ? badge('ok', 'Evet') : badge('warning', 'Hayır'));
+  const columns = [{ label: 'Ajan', render: (a) => `${a.app} · ${a.env}` }, { label: 'Son görülme', render: (a) => ago(a.last_seen_at) }];
+  if (k.stage === 'announcing') columns.push({ label: 'Sıradaki anahtarı aldı', render: (a) => (a.status === 'active' ? mark(a.trusts_next) : h('span', { class: 'small muted' }, 'bağlanınca alır')) });
+  if (k.stage === 'retiring') columns.push({ label: 'Eski anahtarı bıraktı', render: (a) => (a.status === 'active' ? mark(a.reports && !a.still_trusts_retired.length) : h('span', { class: 'small muted' }, '—')) });
+  mount(box, section('İmza anahtarı',
+    kv([['Kullanılan anahtar', k.current], k.next ? ['Sıradaki anahtar', k.next] : null, k.retired.length ? ['Emekli', k.retired.join(', ')] : null,
+      ['Durum', h('span', {}, title, ' ', k.stage === 'steady' ? null : badge(k.ready ? 'ok' : 'pending', k.ready ? 'Hazır' : `${k.waiting} ajan bekleniyor`))]]),
+    h('p', { class: 'small muted' }, help),
+    k.stage === 'steady' ? null : table(columns, k.agents)));
 }
 
 function oneTime(user, pw) {

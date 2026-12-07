@@ -110,6 +110,25 @@ try {
   await page.getByText('Engel', { exact: true }).first().waitFor();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/03-katilim.png`, fullPage: true });
   step('katılım analizi (PostgreSQL 14 engel olarak işaretlendi)');
+
+  await page.goto(`${BASE}/#/uygulama/grc`);
+  await page.getByRole('button', { name: 'Ajan kaydet' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Kaydet' }).click();
+  await page.getByRole('heading', { name: 'Ajan kaydedildi' }).waitFor();
+  await page.getByRole('button', { name: 'Tamam' }).click();
+  await page.goto(`${BASE}/#/ajanlar`);
+  await page.getByRole('cell', { name: /…\S{4} (89|90) gün/ }).first().waitFor();
+  step('ajan kaydı: belirteç bir kez gösterildi, listede kalan süre');
+
+  await page.goto(`${BASE}/#/yonetim`);
+  await page.getByRole('heading', { name: 'İmza anahtarı' }).waitFor();
+  const thresholds = page.locator('section', { has: page.getByRole('heading', { name: 'Öneri eşikleri' }) });
+  await thresholds.getByLabel('FDW parolasının en çok yaşı (gün)').fill('120');
+  await thresholds.getByLabel('Gerekçe').fill('Parolalar 120 günde yenilensin (denetim bulgusu)');
+  await thresholds.getByRole('button', { name: 'Değişikliği öner' }).click();
+  await page.getByText('Bu ayar için onay bekleyen bir öneri var').waitFor();
+  if (await page.getByRole('button', { name: 'Onayla' }).count()) fail('öneren kendi ayar önerisini onaylayabiliyor');
+  step('ayar önerisi (öneren onay düğmesi görmüyor)');
   await page.getByRole('button', { name: 'Çıkış' }).click();
   await page.getByRole('button', { name: 'Giriş' }).waitFor();
 
@@ -123,6 +142,14 @@ try {
   await page.getByText('demo', { exact: true }).first().waitFor();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-talep-onaylandi.png`, fullPage: true });
   step(`demo onaycı ${code} talebini onayladı (ajan bekleniyor)`);
+  await page.goto(`${BASE}/#/onay`);
+  await page.getByRole('heading', { name: 'Ayar değişiklikleri' }).waitFor();
+  await page.getByText('FDW parolasının en çok yaşı: 180 gün → 120 gün').waitFor();
+  await page.getByRole('button', { name: 'Onayla' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
+  await page.getByText('Ayar değişti.').waitFor();
+  await page.getByText('Kararınızı bekleyen talep yok.').waitFor();
+  step('demo onaycı ayar değişikliğini onay kutusundan onayladı');
 
   // 3) Mobil: yatay taşma yok.
   const mctx = await browser.newContext({ viewport: { width: 375, height: 800 }, deviceScaleFactor: 1 });

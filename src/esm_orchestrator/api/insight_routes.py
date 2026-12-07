@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from ..services import catalog, insights, onboarding, requests
+from ..services import catalog, governance, insights, onboarding, requests
 from ..services.errors import not_found
 from . import schemas
 from .deps import Ctx, auth
@@ -37,7 +37,8 @@ def overview(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
                            or (r["status"] == "active" and r["health"] in ("down", "degraded"))),
             "in_progress": sum(r["n"] for r in subs if r["status"] in ("pending", "applying")),
         },
-        "agents": agents, "open_requests": open_req, "inbox": len(requests.inbox(c, ctx.actor)),
+        "agents": agents, "open_requests": open_req,
+        "inbox": len(requests.inbox(c, ctx.actor)) + len(governance.pending_for(c, ctx.actor)),
         "apps": len(catalog.list_apps(c)), "contracts": len(catalog.list_contracts(c)),
         "suggestions": {"critical": sum(1 for s in sugg if s["severity"] == "critical"),
                         "warning": sum(1 for s in sugg if s["severity"] == "warning"),

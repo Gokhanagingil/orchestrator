@@ -75,8 +75,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"✗ Veritabanına bağlanılamadı: {type(exc).__name__}")
         return 2
     try:
-        _agent(args.config).hello()
+        token = _agent(args.config).hello().get("token") or {}
         print("✓ Orkestratöre bağlanıldı ve kayıt doğrulandı")
+        if token:
+            print(f"  Belirteç {token.get('days_left')} gün daha geçerli; ajan çalışırken kendiliğinden yenilenir.")
     except Exception as exc:  # noqa: BLE001
         print(f"✗ Orkestratör: {exc}")
         problems += 1

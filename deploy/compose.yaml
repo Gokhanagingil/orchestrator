@@ -17,7 +17,10 @@ x-orc-env: &orc-env
   ORC_MODE: production
   ORC_PUBLIC_URL: ${ORC_PUBLIC_URL:?ORC_PUBLIC_URL gerekli; deploy/.env dosyasına https://... adresini yazın}
   ORC_DATABASE_URL_FILE: /run/esm-secrets/database_url
-  ORC_SIGNING_KEY_FILE: /var/lib/esm/keys/signing.key
+  # İmza anahtarı yenileme (KURULUM.md §9, ADR-0013): dosya adları esm-keys birimindedir; değerler .env'den gelir.
+  ORC_SIGNING_KEY_FILE: /var/lib/esm/keys/${ORC_SIGNING_KEY:-signing.key}
+  ORC_SIGNING_KEY_NEXT_FILE: ${ORC_SIGNING_KEY_NEXT:+/var/lib/esm/keys/}${ORC_SIGNING_KEY_NEXT:-}
+  ORC_SIGNING_KEYS_RETIRED: ${ORC_SIGNING_KEYS_RETIRED:-}
   ORC_ALLOW_DEMO: ${ORC_ALLOW_DEMO:-0}
   ORC_SESSION_IDLE_MINUTES: ${ORC_SESSION_IDLE_MINUTES:-30}
 
@@ -60,12 +63,14 @@ services:
       retries: 20
     restart: unless-stopped
 
-  prepare:                                        # her açılışta: imza anahtarı (yoksa) ve veritabanı göçleri
+  prepare:                                        # her açılışta: imza anahtarı (ilk kurulumda) ve veritabanı göçleri
     image: esm-orchestrator:${ORC_VERSION:-0.1.0}
     depends_on:
       db: { condition: service_healthy }
+    # Anahtar yalnız öntanımlı adla ve yoksa üretilir: yenilemede yanlış yazılmış bir ad sessizce yeni anahtar üretmez,
+    # sunucu "imza anahtarı okunamadı" diye açılmaz.
     entrypoint: ["/bin/sh", "-c",
-                 "esm-orchestrator keygen --if-missing --out /var/lib/esm/keys/signing.key && esm-orchestrator migrate"]
+                 "if [ \"$$ORC_SIGNING_KEY_FILE\" = /var/lib/esm/keys/signing.key ]; then esm-orchestrator keygen --if-missing --out \"$$ORC_SIGNING_KEY_FILE\"; fi && esm-orchestrator migrate"]
     environment: *orc-env
     volumes:
       - esm-secrets:/run/esm-secrets:ro

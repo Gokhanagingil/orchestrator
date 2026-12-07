@@ -29,6 +29,10 @@ def _deny(message: str) -> AgentError:
 
 
 def check_envelope(cfg: AgentConfig, payload: dict[str, Any]) -> None:
+    # Aynı anahtarla imzalanan güven bildirimi iş yerine geçemez (ve tersi: bkz. keys.apply_statement).
+    if payload.get("kind") == "trust" or not isinstance(payload.get("job_id"), str) \
+            or not isinstance(payload.get("ops"), list):
+        raise _deny("Zarf bir iş değil.")
     if payload.get("app") != cfg.app or payload.get("env") != cfg.env:
         raise _deny(f"İş başka bir uygulama ya da ortam için ({payload.get('app')} · {payload.get('env')}).")
 

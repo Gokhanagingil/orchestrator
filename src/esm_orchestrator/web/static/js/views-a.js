@@ -162,6 +162,16 @@ function instanceBlock(app, env, inst, reload) {
   return box;
 }
 
+// Belirteç kendiliğinden yenilenir (ADR-0012); son altıda birde hâlâ yenilenmediyse uyarı, süresi dolduysa kırmızı.
+function tokenCell(a) {
+  const left = a.token_days_left;
+  const life = (new Date(a.token_expires_at) - new Date(a.token_issued_at)) / 86400000;
+  const state = new Date(a.token_expires_at) <= new Date() ? ['failed', 'Süresi doldu']
+    : left <= life / 6 ? ['warning', `${left} gün kaldı`] : null;
+  return h('span', { title: `Son kullanma: ${fmtDate(a.token_expires_at)} · yenileme sayısı: ${a.token_rotations}` },
+    `…${a.token_hint} `, state ? badge(state[0], state[1]) : h('span', { class: 'small muted' }, `${left} gün`));
+}
+
 export async function agentsView(main) {
   const load = async () => {
     const data = await api('GET', '/api/agents');
@@ -172,7 +182,7 @@ export async function agentsView(main) {
         { label: 'Durum', render: (a) => badge(a.status === 'active' ? 'active' : 'pending', a.status === 'active' ? 'Bağlı' : 'Hiç bağlanmadı') },
         { label: 'Son görülme', render: (a) => ago(a.last_seen_at) }, { label: 'Sürüm', render: (a) => a.version || '—' },
         { label: 'Görevler', render: (a) => [a.capabilities?.consumer ? 'tüketici' : null, a.capabilities?.producer ? `üretici (${a.capabilities.adapter})` : null].filter(Boolean).join(', ') || '—' },
-        { label: 'Belirteç', render: (a) => `…${a.token_hint}` },
+        { label: 'Belirteç', render: (a) => tokenCell(a) },
         { label: '', render: (a) => (owns(a.app) ? h('button', { type: 'button', class: 'danger', onclick: async () => {
           if (!(await confirmDialog({ title: 'Ajanı iptal et', body: `${a.app} · ${a.env} ajanı orkestratöre bağlanamaz; bağlantılar çalışmaya devam eder ama yeni talepler uygulanmaz.`, confirm: 'İptal et', danger: true }))) return;
           try { await api('DELETE', `/api/agents/${a.id}`); toast('Ajan iptal edildi.'); load(); } catch (err) { toast(err.message, true); }

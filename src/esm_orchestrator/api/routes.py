@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from .. import __version__, audit
 from ..core import approvals
 from ..security import sessions
-from ..services import agents, catalog, dispatch, identity, requests
+from ..services import agents, catalog, dispatch, governance, identity, requests
 from ..services.errors import forbidden, not_found
 from . import schemas
 from .deps import Ctx, auth, check_origin, client_ip, get_conn, settings
@@ -303,6 +303,17 @@ def register_agent(key: str, env: str, request: Request, ctx: Ctx = Depends(auth
     return out
 
 
+@router.get("/signing-keys")
+def signing_keys(request: Request, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    """İmza anahtarı ve yenilemenin ilerleyişi (ADR-0013). Yalnız açık anahtar parmak izleri; gizli anahtar hiç dönmez."""
+    from ..core import signing
+    st = request.app.state
+    fp = (lambda k: signing.key_fingerprint(k) if k is not None else None)  # noqa: E731
+    if st.signing_key is None:
+        return {"configured": False}
+    return {"configured": True, **agents.key_rollout(ctx.conn, fp(st.signing_key), fp(st.signing_next), st.signing_retired)}
+
+
 @router.delete("/agents/{agent_id}")
 def revoke_agent(agent_id: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     agents.revoke(ctx.conn, ctx.actor, agent_id)
@@ -311,13 +322,35 @@ def revoke_agent(agent_id: str, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
 
 @router.get("/inbox")
 def inbox(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
-    return {"items": requests.inbox(ctx.conn, ctx.actor)}
+    return {"items": requests.inbox(ctx.conn, ctx.actor), "settings": governance.pending_for(ctx.conn, ctx.actor)}
 
 
 @router.get("/policy")
 def get_policy(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     p = requests.policy(ctx.conn)
     return {"policy": p, "labels": approvals.POLICY_LABELS}
+
+
+# ---------------------------------------------------------------------------------------------------- ayarlar (dört göz)
+
+@router.get("/settings")
+def settings_overview(ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return governance.overview(ctx.conn, ctx.actor)
+
+
+@router.post("/settings/{key}/changes", status_code=201)
+def propose_setting(key: str, body: schemas.SettingChangeIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return governance.propose(ctx.conn, ctx.actor, key, body.value, body.reason)
+
+
+@router.post("/settings/changes/{change_id}/decision")
+def decide_setting(change_id: int, body: schemas.SettingDecisionIn, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return governance.decide(ctx.conn, ctx.actor, change_id, body.verdict, body.note, is_demo=bool(ctx.user.get("is_demo")))
+
+
+@router.post("/settings/changes/{change_id}/withdraw")
+def withdraw_setting(change_id: int, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
+    return governance.withdraw(ctx.conn, ctx.actor, change_id)
 
 
 # ---------------------------------------------------------------------------------------------------- denetim izi

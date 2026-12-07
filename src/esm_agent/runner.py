@@ -1,6 +1,7 @@
 """Ajan döngüsü: merhaba → (zamanı geldiyse) katalog → işleri çek, uygula, sonucu bildir."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Callable
@@ -9,13 +10,18 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from . import __version__, executor, snapshot
+from . import __version__, executor, keys, snapshot
 from .config import AgentConfig
 from .errors import AgentError, classify
 from .state import State
 from .transport import Transport, TransportError
 
 log = logging.getLogger("esm_agent")
+TOKEN_PREFIX = "esmag_"  # noqa: S105 - önek, sır değil
+
+
+def _origin(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
 class Agent:
@@ -25,6 +31,38 @@ class Agent:
         self.connect = connect or self._connect
         self.state = state or State(cfg.state_dir)
         self._last_catalog = 0.0
+        self._load_token()
+
+    # --- belirteç (ADR-0012) -------------------------------------------------------------------------------------------
+    def _load_token(self) -> None:
+        """Yenilenmiş belirteç durum dosyasındadır; ayardaki belirteçten türediyse o kullanılır. Ayardaki belirteç
+        değiştiyse (ajan panelden yeniden kaydedildi) eski kayıt atılır, ayardaki belirteç kazanır."""
+        stored = self.state.get("token")
+        if not stored:
+            return
+        if stored.get("origin") == _origin(self.cfg.token):
+            self.transport.set_token(stored["token"])
+        else:
+            self.state.delete("token")
+            log.info("ayardaki belirteç değişmiş (yeniden kayıt); durum dosyasındaki eski belirteç atıldı")
+
+    def renew_token(self, status: dict[str, Any] | None) -> bool:
+        """Orkestratör yenileme zamanı geldi derse yeni belirteç ister. Yeni belirteç önce kalıcı olarak kaydedilir, sonra
+        kullanılır; orkestratörde ilk kullanımda asıl belirteç olur. Yenileme yarıda kalırsa eski belirteç geçerli kalır."""
+        if not status or not status.get("renew"):
+            return False
+        try:
+            out = self.transport.request("POST", "/agent/v1/token/rotate", {})
+        except TransportError as exc:
+            log.warning("belirteç yenilenemedi (%s); eski belirteç geçerli, sonraki turda yeniden denenir", exc)
+            return False
+        token = out.get("token")
+        if not isinstance(token, str) or not token.startswith(TOKEN_PREFIX) or not 40 <= len(token) <= 100:
+            raise AgentError("invariant", "Orkestratörün verdiği yeni belirteç biçimsiz.")
+        self.state.put("token", {"token": token, "origin": _origin(self.cfg.token)})
+        self.transport.set_token(token)
+        log.info("ajan belirteci yenilendi (geçerlilik %s gün)", out.get("lifetime_days", "?"))
+        return True
 
     def _connect(self) -> Any:
         return psycopg.connect(self.cfg.database_url, row_factory=dict_row, application_name="esm-agent",
@@ -33,13 +71,19 @@ class Agent:
     def capabilities(self) -> dict[str, Any]:
         return {"consumer": self.cfg.consumer_enabled, "producer": self.cfg.producer.enabled,
                 "adapter": self.cfg.producer.adapter if self.cfg.producer.enabled else None,
-                "reader_roles": list(self.cfg.reader_roles)}
+                "reader_roles": list(self.cfg.reader_roles),
+                "trusted_keys": sorted(keys.trusted(self.cfg, self.state))}      # anahtar yenilemenin ilerleyişi
 
     def hello(self) -> dict[str, Any]:
         out = self.transport.request("POST", "/agent/v1/hello", {"version": __version__,
                                                                  "capabilities": self.capabilities()})
         if out.get("agent_id") != self.cfg.agent_id or out.get("app") != self.cfg.app or out.get("env") != self.cfg.env:
             raise AgentError("invariant", "Orkestratördeki kayıt bu ajanın ayarıyla uyuşmuyor (agent_id/app/env).")
+        if out.get("trust") is not None:
+            try:
+                keys.apply_statement(self.cfg, self.state, out["trust"])
+            except AgentError as exc:     # bildirim reddedilirse güvenilen anahtarlar değişmez; işler eskisi gibi denetlenir
+                log.warning("%s", exc)
         return out
 
     def send_catalog(self) -> dict[str, Any]:
@@ -70,7 +114,7 @@ class Agent:
         return reports
 
     def once(self, *, catalog: bool | None = None) -> dict[str, Any]:
-        self.hello()
+        self.renew_token(self.hello().get("token"))
         jobs = self.process_jobs()
         # İş uygulandıysa katalog hemen tazelenir: orkestratör sapmayı eski görüntüyle değil yeni durumla ölçer.
         due = catalog if catalog is not None else (
