@@ -109,7 +109,8 @@ def test_browser_smoke(orc_db, tmp_path):
 
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
-    settings = Settings(database_url=orc_db, mode="development", public_url=base, allow_demo=True)
+    settings = Settings(database_url=orc_db, mode="development", public_url=base, allow_demo=True,
+                        notify_interval_seconds=2)               # bildirim işçisi testte sık çalışsın
     server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -121,7 +122,7 @@ def test_browser_smoke(orc_db, tmp_path):
         assert server.started, "sunucu başlamadı"
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "BASE": base,
                "ADMIN_PW": passwords["yonetici"], "DEMO_PW": passwords["demo.onayci"]}
-        for key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH"):
+        for key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "SHOT_DIR"):
             if key in os.environ:
                 env[key] = os.environ[key]
         run = subprocess.run(["node", str(SMOKE)], env=env, capture_output=True, text=True, timeout=300, check=False)

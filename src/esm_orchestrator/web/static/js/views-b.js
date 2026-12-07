@@ -3,6 +3,7 @@ import {
   api, h, mount, state, badge, fmtDate, ago, table, section, field, errorBox, toast, code, confirmDialog, hasRole, owns,
   kv, link, lower, loading,
 } from './lib.js';
+import { notifySection } from './views-c.js';
 
 const CLASS_HELP = { public: 'Genel', internal: 'İç kullanım', personal: 'Kişisel veri (KVKK): güvenlik onayı ve amaç gerekir', restricted: 'Kısıtlı: paylaşılamaz' };
 const SOURCE = { owner: 'üretici sahibinin kararı', producer: 'üreticinin beyanı', guess: 'orkestratörün tahmini' };
@@ -415,35 +416,45 @@ export async function adminView(main) {
   const out = h('div');
   const settingsBox = h('div', {}, loading());
   const keysBox = h('div', {}, loading());
+  const notifyBox = h('div', {}, loading());
   const uname = h('input', { type: 'text', required: true, pattern: '[a-z0-9][a-z0-9._-]{2,63}', placeholder: 'ad.soyad' });
   const dname = h('input', { type: 'text', required: true, maxlength: 120 });
+  const email = h('input', { type: 'email', maxlength: 200, autocomplete: 'off', placeholder: 'ad.soyad@kurum.example' });
   const roles = h('fieldset', {}, h('legend', {}, 'Roller'), Object.entries(users.roles).map(([k, l]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: k }), l)));
   const ownsBox = h('fieldset', {}, h('legend', {}, 'Sahibi olduğu uygulamalar'), apps.items.map((a) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: a.key }), a.name)));
   mount(main, h('h1', {}, 'Yönetim'),
     section('Kullanıcılar', table([{ label: 'Kullanıcı', render: (u) => h('span', {}, u.display_name, ' ', h('span', { class: 'small muted' }, u.username), u.is_demo ? ' ' : '', u.is_demo ? badge('warning', 'demo') : null) },
       { label: 'Roller', render: (u) => (u.roles || []).map((r) => users.roles[r] || r).join(', ') || '—' }, { label: 'Sahiplik', render: (u) => (u.owns || []).join(', ') || '—' },
       { label: 'Durum', render: (u) => (u.disabled ? badge('revoked', 'Kapalı') : u.must_change_password ? badge('pending', 'Parola değişecek') : badge('active')) },
+      { label: 'E-posta', render: (u) => h('span', { class: 'small' }, u.email || '—') },
       { label: 'Son giriş', render: (u) => ago(u.last_login_at) },
-      { label: '', render: (u) => (u.username === state.user.username ? null : h('div', { class: 'row' },
+      { label: '', render: (u) => h('div', { class: 'row' },
+        h('button', { type: 'button', onclick: async () => {
+          const v = await confirmDialog({ title: `${u.username}: bildirim e-postası`, body: `Şimdiki: ${u.email || 'yok'}.`, confirm: 'Kaydet', input: { label: 'E-posta adresi', help: 'Bildirimler bu adrese gider. Boş bırakırsanız adres silinir.' } });
+          if (v === null) return;
+          try { await api('PATCH', `/api/users/${u.username}`, { email: v }); toast('Kaydedildi.'); adminView(main); } catch (err) { toast(err.message, true); }
+        } }, 'E-posta'),
+        u.username === state.user.username ? null : [
         h('button', { type: 'button', onclick: async () => {
           if (!(await confirmDialog({ title: 'Parola sıfırla', body: `${u.username} için tek kullanımlık parola üretilecek; bütün oturumları kapanır.`, confirm: 'Sıfırla' }))) return;
           try { const r = await api('POST', `/api/users/${u.username}/reset-password`); mount(out, oneTime(u.username, r.one_time_password)); } catch (err) { toast(err.message, true); }
         } }, 'Parola sıfırla'),
         h('button', { type: 'button', onclick: async () => {
           try { await api('PATCH', `/api/users/${u.username}`, { disabled: !u.disabled }); toast('Kaydedildi.'); adminView(main); } catch (err) { toast(err.message, true); }
-        } }, u.disabled ? 'Aç' : 'Kapat'))) }], users.items), out),
+        } }, u.disabled ? 'Aç' : 'Kapat')]) }], users.items), out),
     section('Kullanıcı ekle', h('form', { onsubmit: async (e) => {
       e.preventDefault();
       try {
-        const r = await api('POST', '/api/users', { username: uname.value.trim(), display_name: dname.value.trim(),
+        const r = await api('POST', '/api/users', { username: uname.value.trim(), display_name: dname.value.trim(), email: email.value.trim() || null,
           roles: [...roles.querySelectorAll('input:checked')].map((i) => i.value), owns: [...ownsBox.querySelectorAll('input:checked')].map((i) => i.value) });
         await adminView(main);
         main.querySelector('h1').after(oneTime(r.username, r.one_time_password));
       } catch (err) { toast(err.message, true); }
-    } }, field('Kullanıcı adı', uname), field('Görünen ad', dname), roles, ownsBox, h('button', { class: 'primary', type: 'submit' }, 'Ekle'))),
-    settingsBox, keysBox);
+    } }, field('Kullanıcı adı', uname), field('Görünen ad', dname), field('E-posta (bildirimler için, isteğe bağlı)', email), roles, ownsBox, h('button', { class: 'primary', type: 'submit' }, 'Ekle'))),
+    settingsBox, keysBox, notifyBox);
   settingsSection(settingsBox).catch((err) => mount(settingsBox, errorBox(err)));
   keysSection(keysBox).catch((err) => mount(keysBox, errorBox(err)));
+  notifySection(notifyBox).catch((err) => mount(notifyBox, errorBox(err)));
 }
 
 // İmza anahtarı yenileme (ADR-0013): panel yalnız gösterir; anahtar sunucu ayarından değişir (KURULUM.md).

@@ -48,6 +48,10 @@ def test_compose_services_are_hardened_and_secretless():
     env = doc["x-orc-env"]
     assert env["ORC_SIGNING_KEY_FILE"] == "/var/lib/esm/keys/${ORC_SIGNING_KEY:-signing.key}"
     assert {"ORC_SIGNING_KEY_NEXT_FILE", "ORC_SIGNING_KEYS_RETIRED"} <= set(env)
+    # Bildirim ve sızmış parola listesi (ADR-0014, ADR-0015): sırlar kurum dizinindeki dosyalardan, salt okunur.
+    for key in ("ORC_SMTP_PASSWORD_FILE", "ORC_WEBHOOK_URL_FILE", "ORC_WEBHOOK_SECRET_FILE", "ORC_BREACHED_PASSWORDS_FILE"):
+        assert env[key].startswith("${") and "/etc/esm/kurum/" in env[key], key
+    assert "./kurum:/etc/esm/kurum:ro" in orc["volumes"]
     prepare = " ".join(doc["services"]["prepare"]["entrypoint"])
     assert 'if [ "$$ORC_SIGNING_KEY_FILE" = /var/lib/esm/keys/signing.key ]; then esm-orchestrator keygen --if-missing' \
         in prepare

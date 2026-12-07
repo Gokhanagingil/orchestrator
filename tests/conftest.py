@@ -54,3 +54,4 @@ def fast_password_hash(monkeypatch):
     from esm_orchestrator.security import passwords
     monkeypatch.setattr(passwords, "COST_LOG2", 10)
     monkeypatch.setattr(passwords, "_dummy", None)
+    monkeypatch.setattr(passwords, "_breached", None)          # uygulama açılışı ayarlar; testler birbirini etkilemesin

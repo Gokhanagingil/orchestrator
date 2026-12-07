@@ -36,6 +36,15 @@ class UserPatch(Strict):
     roles: list[str] | None = Field(default=None, max_length=4)
     owns: list[str] | None = Field(default=None, max_length=50)
     disabled: bool | None = None
+    email: str | None = Field(default=None, max_length=200)      # boş metin: adresi sil
+
+
+class NotificationsReadIn(Strict):
+    ids: list[int] | None = Field(default=None, max_length=100)   # verilmezse hepsi
+
+
+class NotificationPrefsIn(Strict):
+    email_enabled: bool
 
 
 class AppIn(Strict):

@@ -285,7 +285,11 @@ def _rules_agent_tokens(conn: Any, nm: dict[str, str], en: dict[str, str], now: 
     return out
 
 
+REFRESH_LOCK = 0x45534D4F52430003         # panel istekleri ve bildirim işçisi aynı anda yenilemez (kilitlenme olmasın)
+
+
 def refresh(conn: Any, *, allow_demo: bool = False, production: bool = False) -> dict[str, int]:
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (REFRESH_LOCK,))
     cfg = settings(conn)
     snaps = _latest_snapshots(conn)
     findings = _rules_subscriptions(conn, cfg, snaps) + _rules_platform(conn, cfg, snaps, allow_demo, production)

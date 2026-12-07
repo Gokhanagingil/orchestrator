@@ -2,6 +2,7 @@
 import { api, h, mount, state, field, errorBox, toast, hasRole, loading } from './lib.js';
 import * as A from './views-a.js';
 import * as B from './views-b.js';
+import * as C from './views-c.js';
 
 const root = document.getElementById('app');
 
@@ -16,7 +17,7 @@ const ROUTES = {
   genel: A.overview, oneriler: A.suggestions, uygulamalar: A.apps, uygulama: A.appDetail, ajanlar: A.agentsView,
   katilim: A.onboardingView, katalog: B.catalogView, sozlesme: B.contractDetail, baglantilar: B.subscriptions,
   baglanti: B.subscriptionDetail, yeni: B.wizard, talepler: B.requestsView, talep: B.requestDetail, onay: B.inboxView,
-  denetim: B.auditView, yonetim: B.adminView, parola: passwordView,
+  denetim: B.auditView, yonetim: B.adminView, parola: passwordView, bildirimler: C.notificationsView,
 };
 
 function parse() {
@@ -44,6 +45,8 @@ function header(route) {
     state.session && state.session.mode === 'development' ? h('span', { class: 'env' }, 'geliştirme') : null,
     h('div', { class: 'user' },
       h('span', { class: 'small muted' }, user.display_name, user.is_demo ? ' (demo)' : ''),
+      h('a', { href: '#/bildirimler', class: 'small', 'aria-current': route === 'bildirimler' ? 'page' : null }, 'Bildirimler',
+        state.counts.notifications ? h('span', { class: 'count', 'aria-label': `${state.counts.notifications} okunmamış` }, String(state.counts.notifications)) : null),
       h('a', { href: '#/parola', class: 'small' }, 'Parola'),
       h('button', { type: 'button', onclick: logout }, 'Çıkış')),
     nav);
@@ -52,7 +55,7 @@ function header(route) {
 async function refreshCounts() {
   try {
     const o = await api('GET', '/api/overview');
-    state.counts = { inbox: o.inbox, critical: o.suggestions.critical };
+    state.counts = { inbox: o.inbox, critical: o.suggestions.critical, notifications: o.notifications };
     state.overview = o;
   } catch { /* sayılar olmadan da çalışır */ }
 }
@@ -117,7 +120,8 @@ async function passwordView(main, route, forced = false) {
     } catch (err) { mount(msg, errorBox(err)); }
   } },
   h('h1', {}, forced ? 'Devam etmeden önce parolanızı değiştirin' : 'Parola değiştir'),
-  h('p', { class: 'lead' }, 'En az 12 karakter; kullanıcı adınızı içermesin. Uzun bir cümle iyi bir paroladır.'),
+  forced && state.user.password_breached ? h('p', { class: 'notice warn', role: 'alert' }, 'Parolanız bilinen veri sızıntılarında yayımlanmış parolalar listesinde çıktı. Saldırganlar bu listeleri dener; yeni bir parola seçin. Aynı parolayı başka yerde kullanıyorsanız orada da değiştirin.') : null,
+  h('p', { class: 'lead' }, 'En az 12 karakter; kullanıcı adınızı içermesin ve sızmış parola listelerinde olmasın. Uzun bir cümle iyi bir paroladır.'),
   field('Şimdiki parola', cur), field('Yeni parola', nw), field('Yeni parola (yeniden)', again), msg,
   h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Değiştir'),
     forced ? h('button', { type: 'button', onclick: logout }, 'Çıkış') : null));

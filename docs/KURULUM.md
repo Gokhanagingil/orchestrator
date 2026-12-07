@@ -16,7 +16,8 @@ anlatır. Her adımda **kimin işi** olduğu yazılıdır. Hedef: veritabanı y�
 [3. Orkestratör: kurumsal kurulum](#3-orkestratör-kurumsal-kurulum) · [4. Uygulamayı ekleme](#4-uygulamayı-ekleme-katılım) ·
 [5. DBA'nın tek seferlik işi](#5-dbanın-tek-seferlik-işi) · [6. Ajan](#6-ajan) · [7. Ağ](#7-ağ-ve-güvenlik-duvarı) ·
 [8. Bağlantıların sırası](#8-bağlantıların-sırası-grc--evren-itsm--evren-itsm--grc) · [9. Günlük işletim](#9-günlük-işletim) ·
-[10. Sorun giderme](#10-sorun-giderme) · [11. Yerel deneme](#11-yerel-deneme-geliştirici)
+[10. Bildirimler ve sızmış parola listesi](#10-bildirimler-ve-sızmış-parola-listesi) · [11. Sorun giderme](#11-sorun-giderme) ·
+[12. Yerel deneme](#12-yerel-deneme-geliştirici)
 
 ---
 
@@ -175,6 +176,11 @@ okuyabiliyorsa) orkestratör üretim kipinde açılmaz.
 | `ORC_SESSION_MAX_HOURS` | 12 | En uzun oturum (1–24) |
 | `ORC_LOCKOUT_THRESHOLD` / `ORC_LOCKOUT_MINUTES` | 5 / 15 | Art arda hatalı giriş kilidi |
 | `ORC_ALLOW_DEMO` | 0 (üretim) | Demo hesaplarının girişi |
+| `ORC_BREACHED_PASSWORDS_FILE` | — | Sızmış parola listesi (§10); yoksa `check` uyarır |
+| `ORC_SMTP_HOST`, `ORC_SMTP_PORT`, `ORC_SMTP_TLS`, `ORC_SMTP_FROM`, `ORC_SMTP_USERNAME`, `ORC_SMTP_PASSWORD_FILE` | — | E-posta bildirimi (§10); parola dosyadan |
+| `ORC_WEBHOOK_URL_FILE`, `ORC_WEBHOOK_FORMAT`, `ORC_WEBHOOK_SECRET_FILE` | — / `teams` | Teams ya da genel webhook (§10); adres dosyadan (belirteç taşır) |
+| `ORC_NOTIFY_CA_FILE` | sistem CA'ları | Kurum içi CA ile imzalı SMTP/webhook sertifikası için CA paketi |
+| `ORC_NOTIFY_INTERVAL_SECONDS` | 30 | Bildirim işçisi aralığı (10–3600); 0: kapalı, `esm-orchestrator notify run` zamanlayıcıyla |
 
 **Docker'sız kurulum** (RHEL, Ubuntu; Python 3.12):
 
@@ -368,6 +374,8 @@ ve durumdaki eski belirteci kendisi atar.
 | Orkestratör | Kendi PostgreSQL'i | 5432/TLS | Uygulama veritabanlarına **bağlantı yok** |
 | Ajan | Kendi uygulama veritabanı | 5432 | Çoğunlukla aynı makine ya da aynı ağ |
 | Tüketici **veritabanı sunucusu** | Üretici veritabanı | 5432/TLS | FDW bağlantısını veritabanı sunucusu açar (uygulama sunucusu değil) |
+| Orkestratör (isteğe bağlı) | Kurumun SMTP sunucusu | 587 ya da 465/TLS | E-posta bildirimi (§10) |
+| Orkestratör (isteğe bağlı) | Teams iş akışı ya da webhook adresi | 443/TLS (vekil üzerinden olabilir) | Kanal bildirimi (§10); yalnız başlık ve panel bağlantısı gider |
 
 Üretici tarafında `pg_hba` yalnız tüketici veritabanı sunucularının ağına `hostssl … scram-sha-256` izni verir. GRC'nin
 compose kurulumunda bunun için isteğe bağlı FDW ağı gerekir (G-F1). Evren için E-F5 geçerlidir.
@@ -501,7 +509,97 @@ ve bağlantı adresi yoktur.
 
 ---
 
-## 10. Sorun giderme
+## 10. Bildirimler ve sızmış parola listesi
+
+İkisi de isteğe bağlıdır; orkestratör onlarsız da çalışır. `check` eksik olanı `!` ile gösterir.
+
+### Bildirimler (ADR-0014)
+
+**Ne bildirilir, kime?**
+
+| Konu | Kime | Bağlantı |
+| --- | --- | --- |
+| Kararını bekleyen talep | Onaylayabilecek kişiler (talep eden değil) | Talep |
+| Kararını bekleyen ayar değişikliği | Karar verebilecek kişiler (öneren değil; gevşetmede yalnız güvenlik onaylayıcısı) | Onay kutusu |
+| Kritik öneri, başarısız talep, ajan belirteci uyarısı | Platform yöneticileri ve ilgili uygulamanın sahipleri | Öneriler ya da talep |
+| İmza anahtarı yenilemesinde sıradaki adımın zamanı geldi (§9) | Platform yöneticileri | Yönetim |
+
+Konu kapanınca (karar verildi, sorun giderildi) bildirim kendiliğinden kapanır; aynı konu için ikinci bildirim gelmez.
+Bildirim yalnız kısa başlık ve panel bağlantısı taşır: talep gerekçesi, sütun adı, sır ve iş verisi taşımaz. Ayrıntı
+oturum açınca panelde görünür.
+
+**Kanallar.** Panel kutusu (başlıktaki **Bildirimler**) her zaman çalışır. E-posta ve webhook kurumun altyapısıdır;
+adresleri ve parolaları kurum verir, panelde gösterilmez:
+
+- **E-posta (SMTP).** Kişiye, panelde kayıtlı adresine gider (**Yönetim → Kullanıcılar → E-posta**). Kişi
+  **Bildirimler** sayfasından e-postayı kapatabilir. Bağlantı `starttls` (587) ya da `tls` (465) ile şifrelidir;
+  sunucu STARTTLS sunmazsa ileti düz metinle gönderilmez. `none` yalnız aynı makinedeki aktarıcıya (127.0.0.1) izinlidir.
+- **Webhook.** Ekibin kanalına, kişisiz biçimde gider. `teams`: Microsoft Teams iş akışının ("Workflows", webhook
+  isteği alındığında) adresine Adaptive Card. `generic`: JSON; `ORC_WEBHOOK_SECRET_FILE` verilirse
+  `X-ESM-Signature: sha256=HMAC(sır, zaman + "." + gövde)` ve `X-ESM-Timestamp` başlıkları eklenir. Yalnız `https://`;
+  yönlendirme izlenmez. Kurumun vekil sunucusu `HTTPS_PROXY` ile verilir.
+
+**Compose kurulumunda** kurum dosyaları `deploy/kurum/` dizinine konur (sahibi 10001, 0600), `.env`'e yalnız dosya
+adları yazılır. Aşağıdaki adresler örnektir; kurumunuzunkileri yazın:
+
+```bash
+sudo install -o 10001 -g 10001 -m 0600 /guvenli/yer/smtp_password deploy/kurum/smtp_password
+```
+
+```bash
+sudo install -o 10001 -g 10001 -m 0600 /guvenli/yer/webhook_url deploy/kurum/webhook_url
+```
+
+```ini
+# deploy/.env
+ORC_SMTP_HOST=smtp.kurum.example
+ORC_SMTP_FROM=esm-orkestrator@kurum.example
+ORC_SMTP_USERNAME=esm-orkestrator
+ORC_SMTP_PASSWORD_FILENAME=smtp_password
+ORC_WEBHOOK_FORMAT=teams
+ORC_WEBHOOK_URL_FILENAME=webhook_url
+```
+
+```bash
+docker compose up -d --wait && docker compose run --rm --no-deps orchestrator check
+```
+
+Kurumsal kurulumda aynı değişkenler `orchestrator.env`'e (§3), dosyalar sır kasasına yazılır (0600, sahibi `esm`).
+Ardından **Yönetim → Bildirim kanalları → Deneme bildirimi gönder** her kanalın sonucunu hemen gösterir.
+
+**Teslim ve yeniden deneme.** Sunucunun içindeki işçi her 30 saniyede bir önerileri ve bildirimleri günceller, giden
+kutusunu gönderir. Gönderilemeyen ileti 1, 2, 4 … 64 dakika arayla 8 kez denenir, sonra "gönderilemedi" olur.
+**Yönetim → Bildirim kanalları** sayıları ve son hatayı gösterir; hata yalnız durum kodudur ("SMTP 535", "HTTP 403").
+Birden çok sunucu çalışırken bir ileti bir kez gönderilir. İşçiyi kapatıp (`ORC_NOTIFY_INTERVAL_SECONDS=0`) ayrı bir
+zamanlayıcıyla da çalıştırabilirsiniz:
+
+```bash
+esm-orchestrator notify run
+```
+
+**Güvenlik duvarı.** Orkestratörden yalnız kurumun SMTP sunucusuna (587/465) ve webhook adresine (443, gerekirse vekil
+üzerinden) çıkış açılır.
+
+### Sızmış parola listesi (ADR-0015, ASVS 2.1.7)
+
+Yeni parola (kullanıcı ekleme, sıfırlama, değiştirme) ve girişteki parola, bilinen veri sızıntılarında yayımlanmış
+parolaların listesine karşı denetlenir. Dışarıya istek gitmez: liste sunucudaki bir dosyadır, orkestratör içinde ikili
+arama yapar (dosya çok büyük olabilir; okunan birkaç satırdır).
+
+- **Biçim:** her satırda büyük harfli SHA-1 özeti, isteğe bağlı `:sayı`, özete göre sıralı. Have I Been Pwned "Pwned
+  Passwords" listesinin **SHA-1, ordered by hash** sürümü bu biçimdedir. Kurum kendi listesini aynı biçimde üretebilir.
+- **İndirme kurumun işidir** (internete çıkabilen bir makinede, kurumun onayladığı araçla). Dosya sır değildir; 0644
+  olabilir.
+- **Yerleştirme:** compose'da `deploy/kurum/` dizinine koyup `.env`'e `ORC_BREACHED_FILENAME=<dosya adı>`; kurumsal
+  kurulumda `ORC_BREACHED_PASSWORDS_FILE=/yol/liste.txt`. Biçimi bozuk ya da sırasız liste sunucuyu açtırmaz (yanlış
+  dosya denetimi sessizce kapatmasın). Liste yerinde güncellenebilir; yeniden başlatmak gerekmez.
+- **Girişte listede çıkan parola:** kişi girer ama parolasını değiştirmeden ilerleyemez; ekranda nedeni yazar, denetim
+  izine "Parola sızmış listede çıktı" düşer.
+- **Liste okunamazsa:** yeni parola kabul edilmez ("denetlenemiyor; yöneticiye bildirin"); giriş engellenmez.
+
+---
+
+## 11. Sorun giderme
 
 | Belirti | Neden | Çözüm |
 | --- | --- | --- |
@@ -520,10 +618,16 @@ ve bağlantı adresi yoktur.
 | Bağlantı "sağlıksız", sapma: "sütun yetkisi yok" | Üreticide yetki elle değiştirilmiş | Öneri ekranındaki eylemle ya da kimlik yenileme ve değişiklik talebiyle onarın |
 | Sapma: "sapma denetimi bir sonraki katalogda" | Bağlantı değişti, tüketici kataloğu henüz gelmedi | Bekleyin (en geç 15 dk) ya da ajanda `esm-agent once --config …` |
 | Giriş: "Giriş başarısız." ve sonra kilit | 5 hatalı deneme (15 dk kilit) | Bekleyin ya da yönetici parolayı sıfırlasın |
+| Sunucu açılmıyor: "ORC_BREACHED_PASSWORDS_FILE: … biçimi" ya da "sıralı değil" | Liste NTLM ya da "ordered by count" sürümü, ya da sıkıştırılmış | SHA-1 "ordered by hash" sürümünü açılmış metin olarak koyun (§10) |
+| "Parola şu an sızmış parola listesine karşı denetlenemiyor" | Liste dosyası silindi ya da okunamıyor | Dosyayı ve izinlerini düzeltin; `check` |
+| Deneme bildirimi: "Gönderilemedi: SMTP 535" | SMTP kullanıcı adı ya da parolası yanlış | `smtp_password` dosyasını ve `ORC_SMTP_USERNAME`'i düzeltin, yeniden başlatın |
+| Deneme bildirimi: "TLS hatası" | SMTP/webhook sertifikası kurum içi CA ile imzalı | `ORC_NOTIFY_CA_FILE` ile kurum CA paketini verin |
+| Deneme bildirimi: "HTTP 302 (yönlendirme izlenmez)" ya da "HTTP 404" | Webhook adresi eskimiş ya da yanlış | Teams iş akışındaki adresi yeniden kopyalayıp `webhook_url` dosyasına yazın |
+| E-posta gelmiyor, panelde bildirim var | Kişinin adresi yok ya da kişi e-postayı kapattı | **Yönetim → Kullanıcılar → E-posta**; kişi **Bildirimler** sayfasında tercihini görür |
 
 ---
 
-## 11. Yerel deneme (geliştirici)
+## 12. Yerel deneme (geliştirici)
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt

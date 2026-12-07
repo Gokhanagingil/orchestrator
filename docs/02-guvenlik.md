@@ -1,7 +1,7 @@
 # Güvenlik ve tehdit modeli
 
 Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde güncellenir (CLAUDE.md). Son güncelleme:
-06.12.2026 (Adım 7–9: ajan HTTP katmanı, kurulum paketi ve tedarik zinciri).
+07.12.2026 (Adım 11: bildirim kanalları ve sızmış parola denetimi).
 
 ## Korunan varlıklar
 
@@ -14,6 +14,8 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Denetim izi | `orc.audit_event` | Kim neyi onayladı; zincirli, yalnız eklenir |
 | Orkestratör veritabanı adresi | `ORC_DATABASE_URL_FILE` (0600) | Sır; ortam değişkeni ve depo dışında |
 | Ajan belirteci | Ajan sunucusunda belirteç dosyası; yenilenmişi ajan durum dosyasında (0600); orkestratörde yalnız özet | Ele geçerse ajan adına iş çekilir ve sonuç yazılır; süreli ve kendiliğinden yenilenir (ADR-0012) |
+| SMTP parolası, webhook adresi ve imza sırrı | Sunucuda dosya (0600; `ORC_SMTP_PASSWORD_FILE`, `ORC_WEBHOOK_URL_FILE`, `ORC_WEBHOOK_SECRET_FILE`) | Ele geçerse kurum adına e-posta ya da kanala ileti gönderilir (oltalama); panelde ve API'de gösterilmez (ADR-0014) |
+| Kişilerin e-posta adresi | `orc.user_account.email` | Kişisel veri; denetim izine yazılmaz, giden kutusunda tutulmaz |
 
 ## Tehditler ve önlemler (panel API'si)
 
@@ -88,7 +90,10 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 - İmza anahtarı sızarsa güven bildirimi de imzalanabilir; acil yenileme (KURULUM.md §9) eski anahtarı hemen emekliye
   ayırır, sıradaki anahtarı almamış ajanlara açık anahtar elle dağıtılır (ADR-0013).
 - İmaj imzası (cosign) ve SBOM yayımı yok.
-- Sızmış parola denetimi (ASVS 2.1.7) yok; OIDC ile yerel hesaplar acil durum hesabına inecek.
+- ~~Sızmış parola denetimi (ASVS 2.1.7) yok~~ → ADR-0015 (kurum listeyi koyduğunda). OIDC ile yerel hesaplar acil
+  durum hesabına inecek.
+- Bildirim e-postası ve kanal iletisi kurumun e-posta/Teams altyapısından geçer; içerikleri (başlık: talep numarası,
+  uygulama ve ortam adı) o altyapının sahibince görülebilir. İş verisi ve sır taşımazlar (ADR-0014).
 
 ## Tehditler ve önlemler (ayar yönetişimi ve anahtar yaşam döngüsü, ADR-0011–0013)
 
@@ -106,3 +111,21 @@ Hedef: OWASP ASVS Seviye 2. Bu belge yeni bir dış arayüz eklendiğinde günce
 | Bildirimin iş yerine (ya da tersi) kullanılması | İş zarfı `job_id` ve `ops` ister, `kind: trust` reddedilir; bildirim `kind: trust` ister | `test_statement_is_not_a_job_and_job_is_not_a_statement` |
 | Eski sürüm ajan varken anahtarın değiştirilip ajanın kopması | Ajan güvendiği anahtarları her merhabada bildirir; bildirmeyen ajan "hazır" sayılmaz; panel ve `check` bekleyen ajanı gösterir | `test_rotation_end_to_end_through_the_api` |
 | Yanlış anahtar ayarıyla açılış | Sıradaki anahtar mevcutla aynıysa ya da emekli listesinde kullanımdaki anahtar varsa sunucu açılmaz; parmak izi biçimi denetlenir | `test_server_key_settings_must_be_consistent` |
+
+## Tehditler ve önlemler (bildirimler ve sızmış parola denetimi, ADR-0014–0015)
+
+| Tehdit | Önlem | Test |
+| --- | --- | --- |
+| Bildirimle iş verisi ya da ayrıntının kurum dışına (Teams bulutu, e-posta) sızması | Başlık sabit kalıptan: tür, talep numarası, uygulama/ortam adı; gerekçe, şema, sütun, öneri metni girmez; ayrıntı yalnız panelde, oturum ve yetkiyle | `test_approver_is_notified_and_notification_closes_after_decision` (gerekçe, şema, sütun aranır) |
+| Kanal sırrının (SMTP parolası, belirteçli webhook adresi) sızması | Dosyadan (0600, üretimde gevşek izinle açılmaz); panel/API yalnız ana makineyi gösterir; hata kaydı yalnız durum kodu; günlükte yok | `test_email_config_password_from_file`, `test_webhook_config`, `test_webhook_send_verifies_tls_and_does_not_follow_redirects` |
+| Webhook belirtecinin yönlendirmeyle başka adrese taşınması; `file:`/`http:` ile SSRF | Yalnız HTTPS işleyicisi, yönlendirme izlenmez, adres yalnız sunucu ayarı (panelden değişmez), `https://` zorunlu, adreste kullanıcı/parola yok | `test_webhook_send_verifies_tls_and_does_not_follow_redirects`, `test_webhook_config` |
+| Araya girme (SMTP düz metne düşürme, sahte sertifika) | STARTTLS zorunlu, sunucu sunmazsa gönderim durur; sertifika doğrulanır (sistem ya da kurum CA'sı); şifresiz yalnız 127.0.0.1 ve parolasız | `test_email_send_and_no_plaintext_fallback`, `test_email_config_errors` |
+| E-posta başlık enjeksiyonu, kartta bağlantı enjeksiyonu (uygulama adıyla) | Başlıkta denetim karakteri yok (veritabanı kısıtı ve temizleme); alıcı adresi biçim denetimi; `EmailMessage` satır sonunu reddeder; Teams kartında köşeli ayraç etkisiz | `test_email_content_has_only_title_and_link`, `test_teams_card_and_generic_signature` |
+| Sahte genel webhook iletisi (alıcı tarafında) | İsteğe bağlı HMAC-SHA256 imza ve zaman damgası (sır ≥ 32 karakter) | `test_teams_card_and_generic_signature` |
+| Bildirimin başka kişiye gitmesi; kişinin bildirimi kendi adresine yönlendirmesi | Alıcı onay kuralıyla hesaplanır (talep eden ve öneren almaz); adres gönderimde kullanıcı kaydından okunur; adresi yalnız yönetici değiştirir; kapatılan hesaba gitmez | `test_approver_is_notified_and_notification_closes_after_decision`, `test_setting_change_notifies_deciders_only`, `test_suggestions_go_to_admins_and_app_owners` |
+| Başkasının bildirimini okundu sayma | Yalnız kendi bildirimleri (sorguda kişi); oturum + CSRF + denetim izi | `test_api_read_status_and_test_permissions` |
+| Bildirim seliyle kanal/kişi yorma; çok sunucuda çift gönderim | Konu başına tek bildirim ve tek ileti (benzersiz dizin); türetme danışma kilidiyle, gönderim `SKIP LOCKED` kiralamayla; 8 denemeden sonra durur | `test_approver_is_notified_and_notification_closes_after_decision`, `test_retry_backoff_and_dead_letter` |
+| Kanal kesintisinde bildirimin kaybolması ya da isteğin bozulması | Giden kutusu aynı işlemde yazılır, ayrı gönderilir; yeniden deneme; panel kutusu kanaldan bağımsız; yönetimde son hata görünür | `test_retry_backoff_and_dead_letter`, `test_background_worker_derives_notifications` |
+| Bilinen sızmış parolayla hesap ele geçirme (parola püskürtme) | Kurum listesinde ikili arama; yeni parolada ret, girişte zorunlu değişim; liste okunamazsa yeni parola kabul edilmez | `test_policy_uses_list_and_fails_closed`, `test_breached_password_at_login_and_change` |
+| Yanlış liste dosyasıyla denetimin sessizce kapanması | Açılışta biçim ve sıra denetimi; bozuk liste sunucuyu açtırmaz; liste yoksa `check` uyarır | `test_bad_lists_are_rejected`, `test_settings_load_breached` |
+| Parola özetinin dışarı gönderilmesi | Dış servis yok; özet yalnız bellekte; günlük ve denetim izinde yok | kod incelemesi; `test_audit_never_stores_passwords` |

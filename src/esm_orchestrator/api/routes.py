@@ -121,7 +121,7 @@ def create_user(body: schemas.UserIn, ctx: Ctx = Depends(auth)) -> dict[str, Any
 def update_user(username: str, body: schemas.UserPatch, ctx: Ctx = Depends(auth)) -> dict[str, Any]:
     ctx.require("admin")
     identity.update_user(ctx.conn, ctx.username, username, display_name=body.display_name, roles=body.roles,
-                         owns=body.owns, disabled=body.disabled)
+                         owns=body.owns, disabled=body.disabled, email=body.email)
     return {"ok": True}
 
 

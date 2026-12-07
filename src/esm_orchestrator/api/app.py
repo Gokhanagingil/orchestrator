@@ -1,6 +1,7 @@
 """Uygulama fabrikası: güvenlik başlıkları, gövde sınırı, hata biçimi, API ve arayüz dosyaları."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from collections.abc import AsyncIterator
@@ -15,11 +16,12 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..config import Settings, load_signing_keys
+from ..config import Settings, load_breached, load_channels, load_signing_keys
+from ..security import passwords
 from ..security.ratelimit import SlidingWindow
 from ..services.errors import ServiceError
 from ..store.db import make_pool
-from . import agent_routes, insight_routes
+from . import agent_routes, insight_routes, notify_routes
 from .routes import error_body, router
 
 log = logging.getLogger("esm_orchestrator")
@@ -74,6 +76,19 @@ def _web_dir() -> Any:
     return resources.files("esm_orchestrator") / "web"
 
 
+async def _notify_worker(app: FastAPI) -> None:
+    """Bildirim işçisi (ADR-0014): öneri motorunu ve bildirimleri günceller, giden kutusunu gönderir. Birden çok sunucuda
+    türetme danışma kilidiyle, gönderim satır kilidiyle (SKIP LOCKED) tek kez yapılır. Hata turu bitirir, işçiyi değil."""
+    from ..services import notify
+    s = app.state.settings
+    while True:
+        await asyncio.sleep(s.notify_interval_seconds)
+        try:
+            await asyncio.to_thread(notify.run_once, app.state.pool, s, app.state.channels)
+        except Exception as exc:  # noqa: BLE001 - işçi durmaz; ayrıntı kanal hatası olarak giden kutusunda
+            log.warning("Bildirim turu tamamlanamadı: %s", type(exc).__name__)
+
+
 def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
     dev = settings.development
     own_pool = pool is None
@@ -81,7 +96,10 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        worker = asyncio.create_task(_notify_worker(app)) if settings.notify_interval_seconds else None
         yield
+        if worker is not None:
+            worker.cancel()
         if own_pool:
             pool.close()
 
@@ -91,6 +109,8 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
     app.state.pool = pool
     app.state.login_limiter = SlidingWindow(settings.login_attempts_per_ip, settings.login_window_seconds)
     app.state.signing_key, app.state.signing_next, app.state.signing_retired = load_signing_keys(settings)
+    passwords.use_breached_list(load_breached(settings))
+    app.state.channels = load_channels(settings)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Any:
@@ -140,6 +160,7 @@ def create_app(settings: Settings, pool: Any | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(agent_routes.router)
     app.include_router(insight_routes.router)
+    app.include_router(notify_routes.router)
     web = _web_dir()
     if (web / "index.html").is_file():
         app.mount("/static", StaticFiles(directory=str(web / "static"), check_dir=False), name="static")

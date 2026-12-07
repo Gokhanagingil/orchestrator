@@ -11,6 +11,7 @@
 # Sırlar: ilk açılışta "secrets" servisi üretir, yalnız "esm-secrets" biriminde durur (imaja, depoya, günlüğe girmez).
 # Her dosya 0600 ve yalnız onu kullanan konteynerin kullanıcısına aittir: postgres (999), orkestratör (10001).
 # TLS: orkestratör yalnız 127.0.0.1'de dinler; HTTPS'i önündeki ters vekil (nginx, kurum yük dengeleyicisi) sağlar.
+# Dışarı giden bağlantı yalnız bildirim kanallarınadır (kurumun SMTP sunucusu, Teams/webhook); frontend ağından çıkar.
 name: esm-orchestrator
 
 x-orc-env: &orc-env
@@ -23,6 +24,20 @@ x-orc-env: &orc-env
   ORC_SIGNING_KEYS_RETIRED: ${ORC_SIGNING_KEYS_RETIRED:-}
   ORC_ALLOW_DEMO: ${ORC_ALLOW_DEMO:-0}
   ORC_SESSION_IDLE_MINUTES: ${ORC_SESSION_IDLE_MINUTES:-30}
+  # Kurumun verdiği dosyalar (KURULUM.md §10): deploy/kurum/ dizininde, 10001 kullanıcısına ait, 0600. .env'de yalnız
+  # dosya adları durur; parola ve webhook adresi .env'e ve bu dosyaya yazılmaz.
+  ORC_BREACHED_PASSWORDS_FILE: ${ORC_BREACHED_FILENAME:+/etc/esm/kurum/}${ORC_BREACHED_FILENAME:-}
+  ORC_SMTP_HOST: ${ORC_SMTP_HOST:-}
+  ORC_SMTP_PORT: ${ORC_SMTP_PORT:-}
+  ORC_SMTP_FROM: ${ORC_SMTP_FROM:-}
+  ORC_SMTP_TLS: ${ORC_SMTP_TLS:-starttls}
+  ORC_SMTP_USERNAME: ${ORC_SMTP_USERNAME:-}
+  ORC_SMTP_PASSWORD_FILE: ${ORC_SMTP_PASSWORD_FILENAME:+/etc/esm/kurum/}${ORC_SMTP_PASSWORD_FILENAME:-}
+  ORC_WEBHOOK_URL_FILE: ${ORC_WEBHOOK_URL_FILENAME:+/etc/esm/kurum/}${ORC_WEBHOOK_URL_FILENAME:-}
+  ORC_WEBHOOK_FORMAT: ${ORC_WEBHOOK_FORMAT:-teams}
+  ORC_WEBHOOK_SECRET_FILE: ${ORC_WEBHOOK_SECRET_FILENAME:+/etc/esm/kurum/}${ORC_WEBHOOK_SECRET_FILENAME:-}
+  ORC_NOTIFY_CA_FILE: ${ORC_NOTIFY_CA_FILENAME:+/etc/esm/kurum/}${ORC_NOTIFY_CA_FILENAME:-}
+  ORC_NOTIFY_INTERVAL_SECONDS: ${ORC_NOTIFY_INTERVAL_SECONDS:-30}
 
 services:
   secrets:
@@ -94,6 +109,7 @@ services:
     volumes:
       - esm-secrets:/run/esm-secrets:ro
       - esm-keys:/var/lib/esm/keys:ro
+      - ./kurum:/etc/esm/kurum:ro                 # sızmış parola listesi, SMTP parolası, webhook adresi (isteğe bağlı)
     ports:
       - "127.0.0.1:${ORC_PORT:-8095}:8095"
     networks: [backend, frontend]

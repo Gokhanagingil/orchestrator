@@ -1,6 +1,6 @@
 # Yol haritası
 
-Son güncelleme: 06.12.2026, ilk çalışma oturumunun sonu. Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
+Son güncelleme: 07.12.2026 (Adım 11). Bu belge **nerede durduğumuzu**, **canlıya giden yolu**, **sıradaki
 işleri** ve **"Ben olsam"** önerilerini toplar. Ayrıntılı geçmiş [DURUM.md](../DURUM.md), kararlar [adr/](adr/README.md),
 öteki uygulamalarda gereken düzenlemeler [DIS-DEGISIKLIKLER.md](DIS-DEGISIKLIKLER.md) belgesindedir.
 
@@ -18,7 +18,9 @@ sahibine yazılır.
 | Ayar yönetişimi: politika, eşikler, belirteç süresi (ADR-0011) | Tamam | API, veritabanı kısıtı ve tarayıcı testleri | — |
 | Ajan belirteci süresi ve kendiliğinden yenileme (ADR-0012) | Tamam | API + ajan testleri | mTLS seçeneği |
 | İmza anahtarının kesintisiz yenilenmesi (ADR-0013) | Tamam | Birim + API üzerinden uçtan uca; compose'ta denendi | — |
-| Öneri, sapma, sağlık, etki, katılım analizi | Tamam | API ve uçtan uca testler | Anlık bildirim |
+| Öneri, sapma, sağlık, etki, katılım analizi | Tamam | API ve uçtan uca testler | — |
+| Bildirimler: panel, giden kutusu, e-posta, Teams/webhook (ADR-0014) | Tamam | PostgreSQL + yerel HTTPS/SMTP sunucusu + tarayıcı testleri | Kurumun gerçek SMTP ve Teams kanalıyla denenmedi |
+| Sızmış parola denetimi (ADR-0015, ASVS 2.1.7) | Tamam (liste konunca) | Birim + API testleri | Listeyi kurum koyar |
 | Kurulum paketi (compose, systemd, imaj) | Tamam | Docker'da denendi; CI'da imaj işi | İmaj imzası, SBOM |
 | Güvenlik taramaları (bandit, pip-audit, gitleaks) | Temiz | CI güvenlik işi | — |
 | **Öteki uygulamalardaki düzenlemeler** | **0 / 17 yapıldı** | DIS-DEGISIKLIKLER.md | **Canlıya geçişin asıl engeli** |
@@ -36,7 +38,7 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 | 1 | **GRC ← Evren** (test): `ci`, `ci_support`; GRC CMDB seçicisi yabancı tablodan okur (G-F5), Table API bir süre yanında | GRC sahibi + Evren sahibi onayı | Bir hafta sağlıklı, sapma yok |
 | 2 | ITSM katılımı (I-F1): katılım analizi, ajan, `itsm_share_v1` | ITSM ekibi | Analiz %100 |
 | 2 | **ITSM ← Evren** (`ci`, `ci_relation`), **ITSM ← GRC** (G-F6 `grc_share_v1`, G-F7) | Uygulama sahipleri | Test ortamında sağlıklı |
-| 3 | Üretim: demo hesabı kapalı, OIDC, bildirim, yedek geri yükleme denemesi, izleme | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
+| 3 | Üretim: demo hesabı kapalı, OIDC, bildirim kanalı bağlı, yedek geri yükleme denemesi, izleme | Platform + güvenlik | Üretim kontrol listesi (aşağıda) |
 | 4 | PPM ve CRM katılımı | Uygulama ekipleri | Katılım analiziyle |
 
 **Üretim kontrol listesi.**
@@ -50,6 +52,8 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 - Ajan belirteçleri yalnız 0600 dosyalarda; ajan durum dizinleri kalıcı ve yedekli (yenilenen belirteç ve güvenilen
   imza anahtarları orada).
 - İmza anahtarı yenilemesi bir kez denendi (KURULUM.md §9).
+- Bildirim kanalı bağlı ve deneme bildirimi geçti (Yönetim → Bildirim kanalları); sızmış parola listesi yerinde
+  (`check`'te `!` yok).
 - Güvenlik duvarı kuralları KURULUM.md bölüm 7'deki tablo kadar dar.
 
 ## 3. Yapılacaklar (orkestratör)
@@ -59,13 +63,14 @@ bunlar proje sahibinin talimatıyla o depolarda yapılmadı.
 1. **Kurumsal kimlik (OIDC) ve çok etkenli doğrulama.** Evren'in sözleşmesi Entra ID kimliklerini taşıyor; kurum
    büyük olasılıkla Entra ID kullanıyor. Yerel hesaplar yalnız acil durum için kalır. Bunu ASVS V2/V3 istiyor.
    *Orkestratörün işi.*
-2. **Anlık bildirim** (e-posta, Teams). Kapsam: onay bekleyen talep, kritik öneri, sağlık düşüşü, başarısız iş. Bugün
-   öneriler 15 dakikada bir tazeleniyor ve kullanıcı panele bakmak zorunda. *Orkestratörün işi*; kanal kurumun
-   altyapısında.
-3. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
-   tanımı).
-4. **Sızmış parola denetimi** (ASVS 2.1.7): çevrimdışı liste, k-anonimlik. OIDC gelince yalnız acil durum hesapları için
-   gerekir.
+2. **Gerçek ortamda uçtan uca kabul testi** (Faz 1). Sentetik testler canlı kabul sayılmaz (CLAUDE.md tamamlanma
+   tanımı). Bildirim kanalları da burada kurumun gerçek SMTP ve Teams kanalıyla sınanır.
+
+Bitti (Adım 11, 07.12.2026):
+
+- bildirimler: panel kutusu, giden kutusu ve yeniden deneme, e-posta (SMTP), Teams/genel webhook, kişi tercihi
+  (ADR-0014),
+- sızmış parola denetimi, çevrimdışı liste (ADR-0015).
 
 Bitti (Adım 10, 06–07.12.2026):
 
@@ -132,10 +137,17 @@ Bunlar kural değil, gerekçeli tavsiyelerdir; karar proje sahibinindir.
 12. **Ajan belirteci süresini 90 günde bırakırdım.** Yenileme kendiliğinden olduğu için kısaltmanın işletim maliyeti
     düşüktür, ama 30 günün altı uzun bakım pencerelerinde ajanı gereksiz yere kilitler. Süreyi uzatmak gevşetmedir ve
     güvenlik onayı ister.
+13. **E-postayı kişiye, Teams'i ekibe bağlardım; ikisini de açardım.** Kararı bekleyen kişi e-postayla haberdar olur;
+    ekip kanalı kritik durumları ve "kim bekliyor?" sorusunu görünür kılar. Teams kanalını yalnız platform ve güvenlik
+    ekibine açardım: başlıklar iş verisi taşımasa da hangi uygulamanın hangisine bağlandığını gösterir.
+14. **Sızmış parola listesini yılda iki kez güncellerdim** ve `check`'i izleme sistemine bağlardım; liste kaybolursa
+    yeni parola kabul edilmediği için sorun hemen görünür. OIDC gelince bu yalnız acil durum hesaplarını korur.
 
 ## 5. Bilinen sınırlar
 
-- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk).
+- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk); bildirimler en geç bir işçi turunda (30 sn) çıkar.
+- Bildirim tercihi kanal bazındadır (e-posta açık/kapalı), tür bazında değildir. Sorunlu (çalışmayan değil) bağlantı
+  uyarısı bildirim üretmez; panelde öneri olarak kalır.
 - Veri sınıfı tahmini kurallıdır ve tutucudur (ör. `phone_model` kişisel sayılır); düzeltmeyi üretici sahibi yapar.
 - Üreticinin satır kapsamı (Evren sınıf ve müşteri kapsamı) Evren'in kendi aracıyla denetlenir; orkestratör Evren'in
   kaydını görmez.

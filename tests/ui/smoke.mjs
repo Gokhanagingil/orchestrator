@@ -122,6 +122,8 @@ try {
 
   await page.goto(`${BASE}/#/yonetim`);
   await page.getByRole('heading', { name: 'İmza anahtarı' }).waitFor();
+  await page.getByRole('heading', { name: 'Bildirim kanalları' }).waitFor();
+  await page.getByText('SMTP ayarlı değil').waitFor();
   const thresholds = page.locator('section', { has: page.getByRole('heading', { name: 'Öneri eşikleri' }) });
   await thresholds.getByLabel('FDW parolasının en çok yaşı (gün)').fill('120');
   await thresholds.getByLabel('Gerekçe').fill('Parolalar 120 günde yenilensin (denetim bulgusu)');
@@ -132,15 +134,28 @@ try {
   await page.getByRole('button', { name: 'Çıkış' }).click();
   await page.getByRole('button', { name: 'Giriş' }).waitFor();
 
-  // 2) Demo onaycı: onay kutusu → onay.
+  // 2) Demo onaycı: bildirim → talep; onay kutusu → onay.
   await login(page, 'demo.onayci', process.env.DEMO_PW);
+  const note = page.getByRole('link', { name: new RegExp(`^Kararınızı bekleyen talep ${code}:`) });
+  for (let i = 0; i < 40 && !(await note.count()); i++) {           // arka plan işçisi birkaç saniyede bir çalışır
+    await page.goto(`${BASE}/#/genel`);
+    await page.goto(`${BASE}/#/bildirimler`);
+    await page.getByRole('heading', { name: 'Bildirimler' }).waitFor();
+    if (!(await note.count())) await page.waitForTimeout(500);
+  }
+  await page.getByRole('link', { name: /^Bildirimler/ }).locator('.count').waitFor();
+  await page.getByText('Bu kurulumda e-posta kanalı ayarlı değil').waitFor();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-bildirimler.png`, fullPage: true });
+  await note.click();
+  await page.getByRole('heading', { name: new RegExp(`^${code}:`) }).waitFor();
+  step(`bildirim: demo onaycı ${code} için bildirim aldı, bağlantı talebi açtı`);
   await page.goto(`${BASE}/#/onay`);
   await page.getByRole('link', { name: code }).click();
   await page.getByRole('button', { name: 'Onayla' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Onayla' }).click();
   await page.locator('.badge', { hasText: 'Onaylandı' }).first().waitFor();
   await page.getByText('demo', { exact: true }).first().waitFor();
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-talep-onaylandi.png`, fullPage: true });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/05-talep-onaylandi.png`, fullPage: true });
   step(`demo onaycı ${code} talebini onayladı (ajan bekleniyor)`);
   await page.goto(`${BASE}/#/onay`);
   await page.getByRole('heading', { name: 'Ayar değişiklikleri' }).waitFor();
@@ -156,13 +171,13 @@ try {
   const m = await mctx.newPage();
   watch(m);
   await login(m, 'yonetici', process.env.ADMIN_PW);
-  for (const hash of ['genel', 'katalog', 'yeni', 'talepler', `talep/${code.slice(2)}`, 'katilim', 'uygulamalar', 'denetim', 'yonetim', 'oneriler']) {
+  for (const hash of ['genel', 'katalog', 'yeni', 'talepler', `talep/${code.slice(2)}`, 'katilim', 'uygulamalar', 'denetim', 'yonetim', 'oneriler', 'bildirimler']) {
     await m.goto(`${BASE}/#/${hash}`);
     await m.locator('main h1').first().waitFor();
     await m.waitForTimeout(150);
     await noOverflow(m, hash);
   }
-  if (SHOTS) await m.screenshot({ path: `${SHOTS}/05-mobil-talep.png`, fullPage: true });
+  if (SHOTS) await m.screenshot({ path: `${SHOTS}/06-mobil-talep.png`, fullPage: true });
   step('mobil (375 px): yatay taşma yok');
   if (problems.length) fail(problems.join('\n'));
   console.log('TAMAM');

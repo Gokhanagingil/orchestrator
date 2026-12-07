@@ -17,6 +17,17 @@ ROLE_LABELS = {"admin": "Platform yöneticisi", "security_approver": "Güvenlik 
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 
 
+def _email(value: str | None) -> str | None:
+    """Bildirim adresi (ADR-0014). Boş: adres yok. Biçim denetlenir; başlık enjeksiyonuna karşı denetim kanalda da var."""
+    from .channels import EMAIL
+    value = (value or "").strip()
+    if not value:
+        return None
+    if len(value) > 200 or not EMAIL.match(value):
+        raise invalid("E-posta adresi geçersiz.")
+    return value
+
+
 def actor(conn: Any, username: str) -> Actor:
     roles = {r["role"] for r in conn.execute("SELECT role FROM orc.user_role WHERE username = %s", (username,))}
     owns = {r["app"] for r in conn.execute("SELECT app FROM orc.app_owner WHERE username = %s", (username,))}
@@ -49,6 +60,7 @@ def create_user(conn: Any, by: str, *, username: str, display_name: str, email: 
     if not 1 <= len(display_name.strip()) <= 120:
         raise invalid("Görünen ad 1–120 karakter olmalı.")
     _check_roles_and_apps(conn, roles, owns)
+    email = _email(email)
     generated = password is None
     password = password or passwords.generate()
     problems = passwords.policy_problems(password, username)
@@ -70,11 +82,16 @@ def create_user(conn: Any, by: str, *, username: str, display_name: str, email: 
 
 
 def update_user(conn: Any, by: str, username: str, *, display_name: str | None = None, roles: list[str] | None = None,
-                owns: list[str] | None = None, disabled: bool | None = None) -> None:
+                owns: list[str] | None = None, disabled: bool | None = None, email: str | None = None) -> None:
+    """``email``: None değiştirmez, boş metin adresi siler. Denetim izine adresin kendisi yazılmaz (kişisel veri; iz
+    silinemez), yalnız değiştiği yazılır."""
     row = conn.execute("SELECT * FROM orc.user_account WHERE username = %s FOR UPDATE", (username,)).fetchone()
     if row is None:
         raise not_found("Kullanıcı")
     changes: dict[str, Any] = {}
+    if email is not None and _email(email) != row["email"]:
+        conn.execute("UPDATE orc.user_account SET email = %s WHERE username = %s", (_email(email), username))
+        changes["email"] = "değişti" if _email(email) else "silindi"
     if display_name is not None and display_name.strip() != row["display_name"]:
         if not 1 <= len(display_name.strip()) <= 120:
             raise invalid("Görünen ad 1–120 karakter olmalı.")
@@ -127,8 +144,8 @@ def set_password(conn: Any, by: str, username: str, new: str, *, current: str | 
     if current is not None and current == new:
         raise invalid("Yeni parola eskisiyle aynı olamaz.")
     conn.execute("UPDATE orc.user_account SET password_hash = %s, must_change_password = %s, failed_logins = 0, "
-                 "locked_until = NULL, session_version = session_version + 1 WHERE username = %s",
-                 (passwords.hash_password(new), must_change, username))
+                 "locked_until = NULL, password_breached = false, session_version = session_version + 1 "
+                 "WHERE username = %s", (passwords.hash_password(new), must_change, username))
     action = "password_changed" if by == username else "password_reset"
     audit.record(conn, by, action, "user", username,
                  "Parola değişti" if by == username else f"{username} parolası sıfırlandı")
@@ -185,12 +202,28 @@ def login(conn: Any, username: str, password: str, *, client_ip: str, allow_demo
         conn.execute("UPDATE orc.user_account SET password_hash = %s WHERE username = %s",
                      (passwords.hash_password(password), username))
     audit.record(conn, username, "login", "user", username, "Giriş", {"ip": client_ip})
+    if not row["password_breached"] and _breached_at_login(password):
+        # ASVS 2.1.7: girişte de denetlenir. Parola doğru olduğu için kişi girer ama değiştirmeden ilerleyemez.
+        conn.execute("UPDATE orc.user_account SET must_change_password = true, password_breached = true "
+                     "WHERE username = %s", (username,))
+        audit.record(conn, username, "password_breached", "user", username,
+                     "Parola sızmış parola listesinde çıktı; değiştirmesi istendi", {"ip": client_ip})
+        row = {**row, "must_change_password": True, "password_breached": True}
     return LoginResult(True, user=row)
 
 
+def _breached_at_login(password: str) -> bool:
+    """Liste okunamazsa giriş engellenmez (kişi kilitlenmesin); parola değiştirirken kapalı başarısızlık geçerlidir."""
+    try:
+        return bool(passwords.is_breached(password))
+    except passwords.BreachedListError:
+        passwords.log.warning("Sızmış parola listesi okunamadı; giriş denetimi atlandı.")
+        return False
+
+
 def profile(conn: Any, username: str) -> dict[str, Any]:
-    row = conn.execute("SELECT username, display_name, email, must_change_password, is_demo, last_login_at "
-                       "FROM orc.user_account WHERE username = %s", (username,)).fetchone()
+    row = conn.execute("SELECT username, display_name, email, must_change_password, password_breached, is_demo, "
+                       "last_login_at, notify_email FROM orc.user_account WHERE username = %s", (username,)).fetchone()
     if row is None:
         raise not_found("Kullanıcı")
     who = actor(conn, username)

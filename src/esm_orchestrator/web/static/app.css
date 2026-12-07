@@ -27,7 +27,7 @@ header.top .user { display: flex; gap: 10px; align-items: center; margin-left: a
 nav.main { display: flex; flex-wrap: wrap; gap: 4px; order: 3; flex-basis: 100%; }
 nav.main a { padding: 6px 10px; border-radius: 6px; text-decoration: none; color: var(--text); }
 nav.main a[aria-current="page"] { background: var(--info-bg); color: var(--info); font-weight: 600; }
-nav.main .count { margin-left: 4px; font-size: 12px; background: var(--bad); color: #fff; border-radius: 99px; padding: 0 6px; }
+nav.main .count, header.top .user .count { margin-left: 4px; font-size: 12px; background: var(--bad); color: #fff; border-radius: 99px; padding: 0 6px; }
 main { max-width: 1180px; margin: 0 auto; padding: 20px; }
 h1 { font-size: 22px; margin: 4px 0 4px; }
 h2 { font-size: 17px; margin: 24px 0 8px; }

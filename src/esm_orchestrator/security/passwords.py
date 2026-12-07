@@ -1,10 +1,15 @@
-"""Parola özeti (scrypt, OWASP önerisi N=2^17, r=8, p=1) ve parola politikası. Standart kitaplık; ek bağımlılık yok."""
+"""Parola özeti (scrypt, OWASP önerisi N=2^17, r=8, p=1) ve parola politikası. Standart kitaplık; ek bağımlılık yok.
+
+Sızmış parola denetimi (ASVS 2.1.7, ADR-0015) kurum listesi verildiyse yapılır: ``use_breached_list``."""
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
+
+from .breached import BreachedList, BreachedListError
 
 COST_LOG2 = 17          # testlerde düşürülür
 R, P = 8, 1
@@ -13,6 +18,25 @@ MAX_LENGTH = 256
 _COMMON = {"parola123456", "password1234", "123456789012", "qwertyuiopas", "sifresifre12", "esmorchestrator",
            "orkestrator123", "admin1234567", "yonetici1234"}
 _dummy: str | None = None
+_breached: BreachedList | None = None
+log = logging.getLogger("esm.passwords")
+BREACHED = "Bu parola sızmış parolalar listesinde; başka bir parola seçin (başka yerde kullanıyorsanız orada da değiştirin)."
+UNCHECKABLE = "Parola şu an sızmış parola listesine karşı denetlenemiyor; platform yöneticisine bildirin."
+
+
+def use_breached_list(lst: BreachedList | None) -> None:
+    """Sızmış parola listesini etkinleştirir (None: kapatır). Uygulama ve komut satırı açılırken bir kez çağrılır."""
+    global _breached
+    _breached = lst
+
+
+def breached_list_active() -> bool:
+    return _breached is not None
+
+
+def is_breached(password: str) -> bool | None:
+    """Liste yoksa None. Liste okunamıyorsa BreachedListError (çağıran kapalı başarısız olur)."""
+    return None if _breached is None else _breached.contains(password)
 
 
 def _scrypt(password: str, salt: bytes, log2: int) -> bytes:
@@ -59,6 +83,13 @@ def policy_problems(password: str, username: str = "") -> list[str]:
         out.append("Parola kullanıcı adını içermemeli.")
     if password.lower() in _COMMON or len(set(password)) < 5:
         out.append("Parola çok kolay tahmin edilir; daha uzun ve karışık bir parola seçin.")
+    if not out:
+        try:
+            if is_breached(password):
+                out.append(BREACHED)
+        except BreachedListError:
+            log.warning("Sızmış parola listesi okunamadı; parola kabul edilmedi.")   # kapalı başarısızlık
+            out.append(UNCHECKABLE)
     return out
 
 

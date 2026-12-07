@@ -29,6 +29,13 @@ def _settings() -> Any:
     return from_env()
 
 
+def _use_breached_list() -> None:
+    """Parola belirleyen komutlar sunucuyla aynı sızmış parola listesini kullanır (ADR-0015)."""
+    from .config import load_breached
+    from .security import passwords
+    passwords.use_breached_list(load_breached(_settings()))
+
+
 def _connect() -> Any:
     import psycopg
     from psycopg.rows import dict_row
@@ -67,6 +74,7 @@ def cmd_user_create(args: argparse.Namespace) -> int:
     from .services import identity
     if args.generate and not args.out:
         raise SystemExit("--generate ile --out DOSYA verin (parola ekrana yazılmaz).")
+    _use_breached_list()
     password = _read_password(args)
     with _connect() as conn:
         generated = identity.create_user(conn, _actor(), username=args.username, display_name=args.display_name,
@@ -84,6 +92,7 @@ def cmd_demo_account(args: argparse.Namespace) -> int:
     """Dört göz denemeleri için demo onaylayıcı: güvenlik onaylayıcısı + bütün uygulamaların sahibi, demo işaretli."""
     from .security import passwords
     from .services import identity
+    _use_breached_list()
     password = passwords.generate()
     with _connect() as conn:
         apps = [r["key"] for r in conn.execute("SELECT key FROM orc.app ORDER BY key")]
@@ -147,7 +156,7 @@ def cmd_check(_args: argparse.Namespace) -> int:
     """Hazırlık denetimi (kurulumdan sonra ve her güncellemede): ayarlar, imza anahtarı, veritabanı, göçler, yönetici,
     denetim izi ve kurulum uyarıları. Çıkış kodu: 0 hazır, 1 eksik var, 2 açılamaz."""
     from . import audit
-    from .config import ConfigError, load_signing_keys
+    from .config import ConfigError, load_breached, load_channels, load_signing_keys
     from .core import signing
     from .services import agents, identity
     from .store import migrate
@@ -179,6 +188,25 @@ def cmd_check(_args: argparse.Namespace) -> int:
         print("! İmza anahtarı yok (ORC_SIGNING_KEY_FILE): planlar imzalanmaz, ajanlar uygulamaz.")
     else:
         bad("İmza anahtarı yok (ORC_SIGNING_KEY_FILE): esm-orchestrator keygen --out /yol/signing.key")
+    try:
+        breached = load_breached(s)
+        if breached is None:
+            print("! Sızmış parola listesi yok (ORC_BREACHED_PASSWORDS_FILE): yeni parolalar bilinen sızıntılara karşı "
+                  "denetlenmiyor (ASVS 2.1.7; KURULUM.md §10).")
+        else:
+            print(f"✓ Sızmış parola listesi ({breached.size // 1_000_000} MB, dış servise istek yok)")
+    except ConfigError as exc:
+        bad(str(exc))
+    try:
+        ch = load_channels(s).describe()
+        on = [n for n, k in (("e-posta", "email"), ("webhook", "webhook")) if ch[k]["configured"]]
+        print(f"✓ Bildirim kanalları: {', '.join(on)}" if on else
+              "! Bildirim kanalı yok: bildirimler yalnız panelde görünür (e-posta/Teams için KURULUM.md §10).")
+        if not s.notify_interval_seconds:
+            print("! Bildirim işçisi kapalı (ORC_NOTIFY_INTERVAL_SECONDS=0): esm-orchestrator notify run zamanlayıcıyla "
+                  "çalışmalı.")
+    except ConfigError as exc:
+        bad(f"Bildirim kanalı: {exc}")
     if s.allow_demo and not s.development:
         print("! ORC_ALLOW_DEMO açık: üretim kipinde demo hesapları giriş yapabilir. Canlıdan önce kapatın.")
     note = _db_transport_note(s.database_url)
@@ -240,6 +268,23 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_notify_run(_args: argparse.Namespace) -> int:
+    """Bildirim turu (ADR-0014). Sunucunun arka plan işçisi kapalıysa (ORC_NOTIFY_INTERVAL_SECONDS=0) zamanlayıcıyla
+    çalıştırılır. Sır ve adres yazdırmaz; yalnız sayılar."""
+    from .config import load_channels
+    from .services import notify
+    from .store.db import make_pool
+    s = _settings()
+    pool = make_pool(s.database_url, min_size=1, max_size=1)
+    try:
+        r = notify.run_once(pool, s, load_channels(s))
+    finally:
+        pool.close()
+    print(f"Bildirim: {r.get('created', 0)} yeni, {r.get('resolved', 0)} kapandı, {r.get('queued', 0)} kuyruğa alındı; "
+          f"{r.get('sent', 0)} gönderildi, {r.get('failed', 0)} yeniden denenecek, {r.get('dead', 0)} gönderilemedi.")
+    return 1 if r.get("dead") else 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -256,6 +301,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate", help="veritabanı göçlerini uygula").set_defaults(fn=cmd_migrate)
     sub.add_parser("check", help="hazırlık denetimi").set_defaults(fn=cmd_check)
+    nt = sub.add_parser("notify", help="bildirimler").add_subparsers(dest="ncmd", required=True)
+    nt.add_parser("run", help="bir bildirim turu (işçi kapalıysa zamanlayıcıyla)").set_defaults(fn=cmd_notify_run)
 
     u = sub.add_parser("user", help="kullanıcı işlemleri").add_subparsers(dest="ucmd", required=True)
     uc = u.add_parser("create", help="kullanıcı ekle")

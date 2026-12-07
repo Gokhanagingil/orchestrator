@@ -1,8 +1,8 @@
 # Durum
 
 Son güncelleme: 2026-12-07 · Aşama: **temel tamam, test ortamında pilota hazır** (API, dört göz, ajan, uçtan uca uygulama,
-arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve
-öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
+arayüz, öneri ve katılım analizi, kurulum paketi, ayar yönetişimi, belirteç ve anahtar yaşam döngüsü, bildirimler,
+sızmış parola denetimi). Bu dosya her çalışma oturumunun sonunda güncellenir. Sıradaki işler ve öneriler: [docs/YOL_HARITASI.md](docs/YOL_HARITASI.md) · Kurulum: [docs/KURULUM.md](docs/KURULUM.md).
 
 ## Hedef
 
@@ -25,6 +25,10 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   tüketici ajanında; etki ve katılım analizi (ADR-0009).
 - Kurulum paketi: özetle sabit ve hash'li tek imaj, sırları üreten compose servisi, süper kullanıcı olmayan veritabanı
   rolü, sertleştirilmiş konteyner ve systemd birimleri (ADR-0010).
+- Ayarlar dört gözle (ADR-0011); ajan belirteci süreli ve kendiliğinden yenilenir (ADR-0012); imza anahtarı kesintisiz
+  yenilenir (ADR-0013).
+- Bildirimler türetilir, yalnız başlık ve panel bağlantısı taşır; giden kutusu, e-posta, Teams/genel webhook (ADR-0014).
+- Sızmış parola denetimi kurumun sıralı SHA-1 listesinde, dışarıya istek göndermeden (ADR-0015).
 
 ## Yapılanlar
 
@@ -173,16 +177,41 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
     - CI artık PostgreSQL 16'yı kurulum paketiyle aynı özetle, TLS açık ve TCP'de `scram-sha-256` ile başlatıyor.
       Testler gevşetilmedi; FDW'nin TLS ve SCRAM ile kurulması CI'da da sınanıyor.
     - Aynı koşulda yerelde 212/212 geçti. Güvenlik ve imaj işleri baştan beri yeşildi.
+- **Adım 11 (07.12.2026): bildirimler ve sızmış parola denetimi.**
+  - Bildirimler (ADR-0014).
+    - Kime ne: kararını bekleyen talep ve ayar değişikliği (talep eden ve öneren almaz); kritik öneri, başarısız
+      talep ve ajan belirteci uyarısı (yöneticilere ve uygulama sahiplerine); imza anahtarı yenilemesinde sıradaki
+      adımın zamanı (yöneticilere).
+    - Konu kapanınca bildirim kendiliğinden kapanır; aynı konu için ikinci bildirim ve ikinci e-posta yok.
+    - Bildirim yalnız kısa başlık (tür, talep numarası, uygulama ve ortam adı) ve panel bağlantısı taşır; gerekçe,
+      şema, sütun, sır ve iş verisi taşımaz (testte aranıyor).
+    - Kanallar: panel kutusu (başlıkta **Bildirimler**, sayaçlı), e-posta (SMTP, STARTTLS zorunlu, parola dosyadan),
+      Teams iş akışı (Adaptive Card) ya da genel JSON webhook (isteğe bağlı HMAC imza; adres dosyadan, yönlendirme
+      izlenmez).
+    - Giden kutusu: aynı işlemde yazılır, `SKIP LOCKED` kiralamayla gönderilir, 1–64 dk arayla 8 deneme, sonra
+      "gönderilemedi"; konusu kapanan ileti gönderilmez; hata kaydı yalnız durum kodu.
+    - Sunucu içinde arka plan işçisi (30 sn; öneri motorunu da yeniler) ya da `esm-orchestrator notify run`.
+    - Kişi e-postayı kapatabilir; adresi yalnız yönetici değiştirir; denetim izine adres yazılmaz.
+    - Yönetim → Bildirim kanalları: sırsız kanal özeti, sayılar, son hatalar, deneme bildirimi (sonuç hemen).
+  - Sızmış parola denetimi (ADR-0015, ASVS 2.1.7): kurumun sıralı SHA-1 listesinde ikili arama (40 GB'da ~35 konum),
+    dışarıya istek yok. Yeni parolada ret (liste okunamazsa kapalı başarısızlık), girişte zorunlu değişim ve denetim
+    izi; bozuk/sırasız liste sunucuyu açtırmaz; liste yoksa `check` uyarır.
+  - Kurulum: compose'ta `deploy/kurum/` dizini (salt okunur bağlanır; depoya girmez), `.env`'de yalnız dosya adları;
+    KURULUM.md §10 (yeni bölüm), ağ tablosu ve sorun giderme satırları. Kanal adresleri örnektir; gerçek adres yazılmadı.
+  - Testler: 243 (sızmış parola 9, kanallar 13 — gerçek yerel HTTPS ve SMTP sunucusuyla —, bildirim akışı 9;
+    tarayıcı testinde demo onaycı bildirimi görüp talebi açıyor). Güvenlik taramaları temiz.
 
 ## Bilinen eksikler
 
 - Ajan kimliği taşıyıcı belirteçtir (süreli, kendiliğinden yenilenir); mTLS yol haritasında.
-- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk); anlık bildirim (e-posta/sohbet) yok.
+- Öneriler katalog sıklığı kadar tazedir (öntanımlı 15 dk). Bildirimler en geç bir işçi turunda (30 sn) çıkar; e-posta ve
+  Teams kanalları gerçek kurum sunucularıyla denenmedi (yerel HTTPS ve SMTP test sunucularıyla denendi).
+- Sızmış parola denetimi kurum listeyi koyduğunda çalışır; liste indirme ve güncelleme kurumun işidir.
 - Kurumsal kimlik sağlayıcısı (OIDC) yok; yerel hesaplar. Sağlayıcı seçimi proje sahibinin kararı (Entra ID mi?).
 - Evren bağdaştırıcısı Evren'deki E-F1/E-F4/E-F7/E-F8 düzenlemelerini varsayıyor (`docs/DIS-DEGISIKLIKLER.md`); gerçek Evren ile
   sınanmadı.
 - Veri sınıfı tahmini kurallıdır; tutucu davranır (ör. `phone_model` kişisel sayılır), üretici sahibi düzeltir.
-- İmaj imzası ve SBOM yok; sızmış parola denetimi yok.
+- İmaj imzası ve SBOM yok.
 - Üç ayar dışındaki işletim ayarları (oturum süreleri, kilit eşiği) ortam değişkeniyle değişir (bilinçli; ADR-0011).
 - Kurulum paketi gerçek Evren ve GRC sunucularında kurulmadı.
 
@@ -190,8 +219,8 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
 
 1. Faz 0: Evren ve GRC sahiplerinin `docs/DIS-DEGISIKLIKLER.md` maddeleri (önce E-F3 ve G-F2). Orkestratörün dışında.
 2. Faz 1: orkestratörün test kurulumu ve gerçek ortamda GRC ← Evren (`ci`, `ci_support`) kabul testi.
-3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), anlık bildirim, sızmış parola denetimi,
-   imaj imzası ve SBOM.
+3. Orkestratör: OIDC ve çok etkenli doğrulama (sağlayıcı seçimi bekleniyor), imaj imzası ve SBOM, paylaşımlı giriş
+   sınırı.
 
 ## Proje sahibinden beklenenler
 
@@ -203,3 +232,7 @@ sonunda ana hatlar hazır, yol haritası ve kurulum belgesi yazılmış olacak.
   güvenlik onaylayıcısı tanımlanmalı.
 - Kurumsal kimlik sağlayıcısı kararı (OIDC; Evren'in sözleşmesi Entra ID kimliklerini taşıdığı için büyük olasılıkla
   Entra ID). Karar gelene kadar OIDC'ye başlanmıyor.
+- Bildirim kanalları kurumun altyapısıdır: SMTP sunucusu ve gönderen adres, Teams kanalı için iş akışı (webhook)
+  adresi, gerekirse vekil sunucu ve kurum CA'sı. Bunlar verilince KURULUM.md §10'daki adımlarla bağlanır ve panelden
+  deneme bildirimiyle sınanır.
+- Sızmış parola listesinin (HIBP "SHA-1, ordered by hash" ya da kurumun kendi listesi) indirilip sunucuya konması.

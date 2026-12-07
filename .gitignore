@@ -15,3 +15,5 @@ secrets/
 verification/
 deploy/.env
 node_modules/
+deploy/kurum/*
+!deploy/kurum/README.md

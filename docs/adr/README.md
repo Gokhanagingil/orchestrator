@@ -17,3 +17,5 @@ Kalıcı kararlar burada yazılır. Bir kuralı çiğnemek gerekiyorsa önce yen
 | [0011](0011-ayarlarin-dort-gozle-degismesi.md) | Platform ayarları (onay politikası, öneri eşikleri, belirteç süresi) dört gözle değişir; gevşetmeyi yalnız güvenlik onaylayıcısı onaylar; eskiyen öneri uygulanmaz |
 | [0012](0012-ajan-belirteci-suresi.md) | Ajan belirteci süreli; ajan ömrünün son üçte birinde kendisi yeniler, yeni belirteç ilk kullanımda asıl olur |
 | [0013](0013-imza-anahtari-yenileme.md) | İmza anahtarı kesintisiz yenilenir: mevcut anahtarla imzalı güven bildirimi, sıradaki anahtar, kalıcı emeklilik |
+| [0014](0014-bildirimler.md) | Bildirimler türetilir (onay kutusu, ayar önerisi, öneri motoru); yalnız başlık ve panel bağlantısı taşır; giden kutusu ve yeniden denemeyle e-posta (SMTP) ve Teams/genel webhook |
+| [0015](0015-sizmis-parola-denetimi.md) | Sızmış parola denetimi kurumun sıralı SHA-1 listesinde ikili aramayla; dışarıya istek yok; parola belirlerken kapalı başarısızlık, girişte zorunlu değişim |
